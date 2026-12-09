@@ -1,6 +1,6 @@
 ﻿================================================================
   B站视频/音频下载器 · INSTRUCTION
-  版本 1.27.0   Chrome / Edge 扩展（Manifest V3）
+  版本 1.27.1   Chrome / Edge 扩展（Manifest V3）
 ================================================================
 
 
@@ -398,7 +398,7 @@
 
 ================================================================
   Bilibili Video & Audio Downloader · INSTRUCTION
-  Version 1.27.0   Chrome / Edge extension (Manifest V3)
+  Version 1.27.1   Chrome / Edge extension (Manifest V3)
 ================================================================
 
 

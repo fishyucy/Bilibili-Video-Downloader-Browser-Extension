@@ -1,6 +1,6 @@
 ﻿================================================================
   B站视频/音频下载器（火狐版）· INSTRUCTION
-  版本 1.27.0   Firefox 扩展（Manifest V3）
+  版本 1.27.1   Firefox 扩展（Manifest V3）
 ================================================================
 
 
@@ -443,7 +443,7 @@
 
 ================================================================
   Bilibili Video & Audio Downloader (Firefox edition) · INSTRUCTION
-  Version 1.27.0   Firefox extension (Manifest V3)
+  Version 1.27.1   Firefox extension (Manifest V3)
 ================================================================
 
 

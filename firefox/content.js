@@ -37,6 +37,10 @@
     // 偏好键提前声明，避免初始化日志里的 currentLang() 触发 const 暂时性死区。
     // Declared up front so the startup-log currentLang() call cannot hit the const TDZ.
     const PREFS_KEY = 'bili-dl:quality-prefs';
+    // 已显示的更新弹窗保留文案节点，切换语言时就地刷新；否则弹窗会停在打开时的那门语言。
+    // The visible update dialog keeps its text nodes so a language switch can refresh them in
+    // place; otherwise the dialog would stay in whatever language it was opened with.
+    let updatePromptRefs = null;
     function detectBrowserLang() {
         const nav = (typeof navigator !== 'undefined') ? navigator : {};
         const lang = (nav.languages && nav.languages[0]) || nav.language || 'zh';
@@ -144,6 +148,9 @@
             box.title = t('toastCloseTitle');
             box.textContent = msg;
             box.style.display = 'block';
+            // 记住这条浮层是用哪门语言生成的，切换语言时据此决定要不要收起（见 resetToastLang）
+            // Remember which language produced this toast; resetToastLang decides whether to hide it
+            showToast._lang = currentLang();
             // 短消息 12 秒后自动收起；长消息（例如通道 C 的 FFmpeg 命令）留在原地等点击，
             // 否则还没看完就消失了。
             // Short messages auto-hide after 12s; long ones (e.g. the channel-C ffmpeg
@@ -1312,7 +1319,53 @@
         if (settingsBtn && settingsPanel) {
             settingsBtn.textContent = t(settingsPanel.style.display === 'none' ? 'settings' : 'settingsHide');
         }
+        // 「检查中…」的按钮别被改回「检查更新」，否则看起来像没在检查
+        // Do not overwrite a busy button's label, or it looks like nothing is happening
+        const checkBtn = document.getElementById('bili-dl-check-update');
+        if (checkBtn) {
+            if (!checkBtn.disabled) checkBtn.textContent = t('checkUpdate');
+            checkBtn.title = t('checkUpdateTitle');
+        }
+        // 更新弹窗若正开着，也要跟着换语言
+        // If the update dialog is open, it has to follow the language too
+        refreshUpdatePromptLang();
+        // 浮层同理（见 resetToastLang）
+        // Same for the toast (see resetToastLang)
+        resetToastLang();
     }
+
+    // toast 的文案是运行时拼出来的（混着文件名、体积、FFmpeg 命令），没有 key 可反查，
+    // 所以没法原地重译。换语言时把旧浮层收起，再用新语言回一句「语言已切换」——
+    // 既不会留下另一门语言的残影，也不至于让这条提示凭空消失。
+    // A toast's text is assembled at runtime (filenames, sizes, FFmpeg commands mixed in) and has
+    // no key to look up, so it cannot be re-translated in place. On a language switch the old
+    // toast is dismissed and a short "language switched" notice is shown in the new language.
+    function resetToastLang() {
+        const box = document.getElementById('bili-dl-toast');
+        if (!box || box.style.display === 'none') return;
+        if (showToast._lang === currentLang()) return;
+        clearTimeout(showToast._timer);
+        showToast._timer = null;
+        box.style.display = 'none';
+        showToast(t('langSwitched', { lang: currentLang() === 'en' ? 'English' : '中文' }));
+    }
+
+    // 其他标签页切换语言时同步本页。storage 事件只在「别的」标签页写入时触发，
+    // 所以不会和本页自己的写入互相打架。
+    // Keep this tab in sync when another tab switches the language. The storage event only fires
+    // for writes made by other tabs, so it never fights with this tab's own writes.
+    window.addEventListener('storage', (e) => {
+        if (!e || e.key !== PREFS_KEY || !e.newValue) return;
+        let next = null;
+        try { next = JSON.parse(e.newValue) || {}; } catch (err) { return; }
+        const want = (next.lang === 'zh' || next.lang === 'en') ? next.lang : '';
+        if (!want) return;
+        const sel = document.getElementById('bili-dl-lang');
+        if (!sel) return;                       // 面板还没建，创建时会自己读偏好 / panel not built yet
+        if (sel.value === want) return;          // 本页已经是这门语言，不必重绘 / already this language
+        sel.value = want;                        // 先同步下拉，currentLang() 就不必再猜 / sync first
+        applyLanguage();
+    });
 
     // ---- 自动读取可选档位 ----
     // ---- Auto-load the available tiers ----
@@ -2070,27 +2123,45 @@
         } catch (e) { /* ignore */ }
         return isFirefoxEdition() ? 'Firefox' : 'Chromium';
     }
-    async function checkForUpdate(reason) {
-        if (updatePrompted) return;
+    async function checkForUpdate(reason, force) {
+        // force = 用户在设置里手动点「检查更新」：不受「本页只提示一次」限制，
+        // 也不看「这个版本先不更新」的跳过记录 —— 用户主动问，就该给真实结果。
+        // force = the manual "check for updates" button: it ignores both the once-per-page
+        // flag and the skip record, because an explicit question deserves a truthful answer.
+        if (!force && updatePrompted) return;
         if (dlControl.active) {
+            if (force) { notify(t('updateBusy')); return; }
             setTimeout(() => checkForUpdate('下载结束后'), 30000);
             return;
         }
         const res = await fetchLatestRelease();
         if (!res) {
             console.log('[bili-dl] 更新检查失败（网络或 GitHub API），稍后再试');
+            if (force) notify(t('updateCheckFailed'));
             return;
         }
         const latest = String(res.latest || '').replace(/^v/i, '');
         if (!latest) return;
-        const skipped = loadSkippedVersion();
+        const skipped = force ? '' : loadSkippedVersion();
         const U = window.BiliUpdate;
         const prompt = U && U.shouldPrompt
             ? U.shouldPrompt(latest, EXT_VERSION, skipped)
             : isNewerVersion(latest, EXT_VERSION);
         console.log('[bili-dl] 更新检查：当前 v' + EXT_VERSION + '，最新 v' + latest +
             '（' + (reason || '自动') + '）');
-        if (!prompt) return;
+        if (!prompt) {
+            if (force) notify(t('updateUpToDate', { current: EXT_VERSION }));
+            return;
+        }
+        // 手动检查时，若上一次的弹窗还开着就先关掉再重开 —— 否则 showUpdatePrompt 会因为
+        // 同一个 id 已存在而直接返回，用户点了按钮却毫无反应。
+        // On a manual check, drop any dialog still on screen before reopening: otherwise
+        // showUpdatePrompt returns early on the duplicate id and the button appears dead.
+        const stale = document.getElementById('bili-dl-update');
+        if (stale) {
+            try { stale.remove(); } catch (e) { stale.style.display = 'none'; }
+            updatePromptRefs = null;
+        }
         updatePrompted = true;
         showUpdatePrompt(latest, res.html_url, res.assets);
     }
@@ -2142,8 +2213,14 @@
             return;
         }
         const latest = String(res.latest || '').replace(/^v/i, '');
-        const name = U ? U.hostAssetName(latest, firefox) : '';
-        const asset = (res.assets || []).find(a => a && a.name === name);
+        // 优先「完整包」：里面已经装好 ffmpeg，用户不用再自己去找一份（约 36MB）。
+        // 只有旧版本 Release 没有完整包时才退回精简包，保证老版本也能装。
+        // Prefer the "full" package: it already ships ffmpeg, so the user does not have to
+        // source one (about 36MB). Fall back to the slim package for older releases.
+        const fullName = U ? U.hostAssetName(latest, firefox, true) : '';
+        const slimName = U ? U.hostAssetName(latest, firefox, false) : '';
+        const list = (res.assets || []).filter(a => a && a.url && (a.name === fullName || a.name === slimName));
+        const asset = list.find(a => a.name === fullName) || list.find(a => a.name === slimName);
         if (!asset || !asset.url) {
             btn.textContent = oldText; btn.disabled = false;
             notify(t('hostNoAsset'));
@@ -2213,6 +2290,52 @@
             directText: directUrl ? t('updateDirectText') : t('updateNoAssetText')
         });
 
+        // 直链区：一行放扩展自身的两个版本，一行放原生宿主的两档。
+        // 资产名都按版本现算，版本必然对得上；不存在的资产不渲染，避免死链接。
+        // Direct-link rows: one for the extension's two packages, one for the two host builds.
+        // Asset names are derived from the version, so they always match; missing ones are skipped.
+        function buildLinkRow(id, leadKey, entries) {
+            const row = document.createElement('div');
+            row.id = id;
+            row.style.cssText = 'display:none;flex-wrap:wrap;gap:4px 10px;font-size:11px;' +
+                'margin-bottom:8px;align-items:center';
+            const alive = entries.filter(x => x && x.url);
+            if (!alive.length) return { row: row, lead: null, links: [] };
+            row.style.display = 'flex';
+            const lead = document.createElement('span');
+            lead.textContent = t(leadKey);
+            lead.style.cssText = 'color:rgba(255,255,255,.5)';
+            row.appendChild(lead);
+            const links = alive.map((item) => {
+                const a = document.createElement('a');
+                a.href = '#';
+                a.textContent = t(item.key);
+                a.style.cssText = 'color:#66ccff;text-decoration:underline;cursor:pointer';
+                a.onclick = (ev) => { ev.preventDefault(); requestUpdateAction(item.url, true); };
+                row.appendChild(a);
+                return { el: a, key: item.key };
+            });
+            return { row: row, lead: lead, links: links };
+        }
+
+        const hostFullUrl = (U && U.assetUrl) ? U.assetUrl(assets, U.hostAssetName(latest, firefox, true)) : '';
+        const hostSlimUrl = (U && U.assetUrl) ? U.assetUrl(assets, U.hostAssetName(latest, firefox, false)) : '';
+        // 一键安装包只有 Chromium 版有；Firefox 的 .xpi 本身就是双击安装。
+        // 没有这个包时整行隐藏 —— 否则「单独 zip」会和上面的主按钮重复一次。
+        // The one-click package exists for Chromium only (an .xpi already installs on double-click).
+        // Without it the row hides, or "plain zip" would simply duplicate the main button.
+        const extQuickUrl = (!firefox && U && U.quickInstallAssetName && U.assetUrl)
+            ? U.assetUrl(assets, U.quickInstallAssetName(latest))
+            : '';
+        const extRow = buildLinkRow('bili-dl-update-ext', 'updateExtLead', [
+            { url: extQuickUrl, key: 'updateExtQuick' },
+            { url: extQuickUrl ? directUrl : '', key: 'updateExtZip' }
+        ]);
+        const hostRow = buildLinkRow('bili-dl-update-hosts', 'updateHostLead', [
+            { url: hostFullUrl, key: 'updateHostFull' },
+            { url: hostSlimUrl, key: 'updateHostSlim' }
+        ]);
+
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end';
         const direct = updateButton(t('updateDownloadBtn', { browser: browserLabel }), '#0078d4');
@@ -2226,6 +2349,7 @@
         const later = updateButton(t('updateLaterBtn'), 'rgba(255,255,255,.06)');
 
         function closeModal() {
+            updatePromptRefs = null;
             try { overlay.remove(); } catch (e) { overlay.style.display = 'none'; }
         }
         function dismiss() {
@@ -2258,10 +2382,44 @@
         row.appendChild(later);
         box.appendChild(head);
         box.appendChild(body);
+        box.appendChild(extRow.row);
+        box.appendChild(hostRow.row);
         box.appendChild(row);
         overlay.appendChild(box);
+        updatePromptRefs = {
+            overlay: overlay, title: title, body: body, close: close,
+            direct: direct, site: site, skip: skip, later: later,
+            extLead: extRow.lead, extLinks: extRow.links,
+            hostLead: hostRow.lead, hostLinks: hostRow.links,
+            latest: latest, browserLabel: browserLabel, directUrl: directUrl
+        };
+
         (document.body || document.documentElement).appendChild(overlay);
         try { (direct.disabled ? site : direct).focus(); } catch (e) { /* ignore */ }
+    }
+
+    // 弹窗打开期间切换语言/浏览器语言变化时，就地重写文案（不重建，焦点与按钮状态都不丢）。
+    // When the language changes while the dialog is open, rewrite its text in place -- no rebuild,
+    // so focus and button state survive.
+    function refreshUpdatePromptLang() {
+        const r = updatePromptRefs;
+        if (!r || !r.overlay || !r.overlay.isConnected) return;
+        r.title.textContent = t('updateTitle', { v: r.latest });
+        r.close.title = t('updateCloseTitle');
+        r.body.textContent = t('updateBody', {
+            current: EXT_VERSION,
+            latest: r.latest,
+            browser: r.browserLabel,
+            directText: r.directUrl ? t('updateDirectText') : t('updateNoAssetText')
+        });
+        r.direct.textContent = t('updateDownloadBtn', { browser: r.browserLabel });
+        r.site.textContent = t('updateOfficialBtn');
+        r.skip.textContent = t('updateSkipBtn');
+        r.later.textContent = t('updateLaterBtn');
+        if (r.hostLead) r.hostLead.textContent = t('updateHostLead');
+        if (r.extLead) r.extLead.textContent = t('updateExtLead');
+        (r.extLinks || []).forEach((x) => { x.el.textContent = t(x.key); });
+        (r.hostLinks || []).forEach((x) => { x.el.textContent = t(x.key); });
     }
 
     // ===================== UI 按钮组 =====================
@@ -2503,6 +2661,33 @@
         hostHint.appendChild(hostBtn);
         hostHint.appendChild(hostClose);
         menu.appendChild(hostHint);
+
+        // ---- 手动检查更新 / Manual update check ----
+        // 自动检查受「本页只提示一次」和「这个版本先不更新」两条限制；这个按钮是用户主动问，
+        // 两条都绕开（见 checkForUpdate 的 force 参数），已忽略的版本也会照常提示。
+        // The automatic check obeys once-per-page and the skip record; this button is an explicit
+        // request, so it bypasses both (see checkForUpdate's force argument) -- even a previously
+        // skipped version is reported again.
+        const checkBtn = document.createElement('button');
+        checkBtn.id = 'bili-dl-check-update';
+        checkBtn.textContent = t('checkUpdate');
+        checkBtn.title = t('checkUpdateTitle');
+        Object.assign(checkBtn.style, {
+            backgroundColor: 'rgba(255,255,255,.10)', color: '#fff',
+            border: '1px solid rgba(255,255,255,.25)', borderRadius: '5px',
+            padding: '3px 8px', cursor: 'pointer', fontSize: '9.5px', fontWeight: '600',
+            marginTop: '3px', width: '100%'
+        });
+        checkBtn.onclick = async () => {
+            checkBtn.disabled = true;
+            checkBtn.textContent = t('checkingUpdate');
+            try { await checkForUpdate('手动检查', true); }
+            finally {
+                checkBtn.disabled = false;
+                checkBtn.textContent = t('checkUpdate');
+            }
+        };
+        menu.appendChild(checkBtn);
 
         btnWrap.appendChild(menu);
 

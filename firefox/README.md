@@ -45,6 +45,9 @@
   宿主能识别被移动到其他盘的 Windows「下载」文件夹
 - **更新提醒**：每次打开页面检查 GitHub 最新正式版；发现新版本时可下载当前浏览器版本、
   去 Release 页面、跳过此版本（下个版本再提醒）或本次不更新
+- **手动检查更新**：设置里可随时点「检查更新」；手动检查不受「本页只提示一次」限制，
+  连之前「这个版本先不更新」跳过的版本也会照常提示，已是最新 / 网络失败 / 正在下载都有单独提示
+- **更新窗口直接给下载链接**：弹窗里列出原生宿主的完整包与精简包，资产名按版本现算，不会串版本
 - **native-host 下载提示**：未安装宿主时，面板显示下载入口，按当前浏览器下载对应的宿主包；
   可关闭本次提示
 - **三条通道自动回退**：页面直连 → 后台 Service Worker → 分片下载，主地址失败自动换备用 CDN
@@ -109,8 +112,9 @@
 
 宿主是**独立的一次性安装**，和「装扩展」是两件事 —— 扩展包里不含它（Chrome 版也一样）：
 
-1. 到本仓库 **Releases** 下载 `bili-dl-native-host-firefox-vX.Y.Z.zip`（宿主源码包），
-   解压到一个**固定文件夹**（别放桌面随手清理的位置）
+1. 到本仓库 **Releases** 下载 `bili-dl-native-host-firefox-vX.Y.Z-full.zip`
+   （**内含 ffmpeg，约 38MB，最省事**）或 `bili-dl-native-host-firefox-vX.Y.Z.zip`
+   （不含 ffmpeg，本机已有就选它），解压到一个**固定文件夹**（别放桌面随手清理的位置）
 2. 在解压出来的 `native-host` 里依次运行：
 
 ```bat
@@ -268,6 +272,11 @@ Unlike "sniff the highest quality" tools it does not guess: whatever the API han
 - **Update reminder** — checks the latest GitHub release on every page start; when a newer version
   exists you can download the build for the current browser, open the release page, skip that
   version (the next one will prompt again), or close the prompt for this page
+- **Manual update check** — a "Check for updates" button in Settings; it ignores both the
+  once-per-page rule and a previously skipped version, and reports "already up to date",
+  a network failure or "a download is running" separately
+- **Direct links inside the update dialog** — the dialog lists the full and slim native-host builds;
+  asset names are derived from the version, so they can never point at the wrong release
 - **Native-host download hint** — when no native host is detected, the panel shows a download
   entry for the matching browser package; the hint can be closed for the current page
 - **Three fallback channels** — direct page fetch → background Service Worker → split downloads, with automatic backup-CDN retries
@@ -339,8 +348,9 @@ mp3 / wav transcoding gets much faster. Without it everything still works (in-br
 The host is a **separate one-time install** -- it is not inside the extension package (same is true
 for the Chrome edition):
 
-1. Download `bili-dl-native-host-firefox-vX.Y.Z.zip` (host sources) from this repository's **Releases**
-   and unzip it to a **fixed folder** (not somewhere you will clean up)
+1. Download `bili-dl-native-host-firefox-vX.Y.Z-full.zip` (**ffmpeg included, ~38MB, easiest**) or
+   `bili-dl-native-host-firefox-vX.Y.Z.zip` (no ffmpeg -- pick it if you already have one)
+   from this repository's **Releases**, unzip it to a **fixed folder** (not somewhere you will clean up)
 2. Inside the extracted `native-host`, run in order:
 
 ```bat

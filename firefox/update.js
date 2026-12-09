@@ -47,9 +47,17 @@
             '-v' + normalize(version) + (firefox ? '.xpi' : '.zip');
     }
 
-    function hostAssetName(version, firefox) {
+    function hostAssetName(version, firefox, full) {
         return 'bili-dl-native-host' + (firefox ? '-firefox' : '') +
-            '-v' + normalize(version) + '.zip';
+            '-v' + normalize(version) + (full ? '-full' : '') + '.zip';
+    }
+
+    // Chromium 专属：一键安装包（里面是 install-chromium.cmd + .ps1）。
+    // Firefox 没有这个包 —— .xpi 本身就是双击安装，不需要额外包装。
+    // Chromium only: the one-click installer (install-chromium.cmd + .ps1).
+    // Firefox has no such package -- an .xpi already installs on double-click.
+    function quickInstallAssetName(version) {
+        return 'bili-dl-chromium-quick-install-v' + normalize(version) + '.zip';
     }
 
     // 用清单字段 / 扩展 URL 判断发行版；绝不看 window.browser ——
@@ -77,15 +85,19 @@
 
     // assets 来自 GitHub Releases API：{ name, browser_download_url }
     // assets come from the GitHub Releases API: { name, browser_download_url }
-    function pickAsset(assets, version, firefox) {
-        var want = assetName(version, firefox);
+    function assetUrl(assets, name) {
         var list = Array.isArray(assets) ? assets : [];
+        if (!name) return '';
         for (var i = 0; i < list.length; i++) {
             var a = list[i];
-            if (!a || a.name !== want) continue;
+            if (!a || a.name !== name) continue;
             return a.url || a.browser_download_url || '';
         }
         return '';
+    }
+
+    function pickAsset(assets, version, firefox) {
+        return assetUrl(assets, assetName(version, firefox));
     }
 
     return {
@@ -94,8 +106,10 @@
         shouldPrompt: shouldPrompt,
         assetName: assetName,
         hostAssetName: hostAssetName,
+        quickInstallAssetName: quickInstallAssetName,
         isFirefoxBuild: isFirefoxBuild,
         browserLabel: browserLabel,
+        assetUrl: assetUrl,
         pickAsset: pickAsset
     };
 });

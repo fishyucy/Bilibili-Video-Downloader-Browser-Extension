@@ -43,6 +43,10 @@
   宿主能识别被移动到其他盘的 Windows「下载」文件夹
 - **更新提醒**：每次打开页面检查 GitHub 最新正式版；发现新版本时可下载当前浏览器版本、
   去 Release 页面、跳过此版本（下个版本再提醒）或本次不更新
+- **手动检查更新**：设置里可随时点「检查更新」；手动检查不受「本页只提示一次」限制，
+  连之前「这个版本先不更新」跳过的版本也会照常提示，已是最新 / 网络失败 / 正在下载都有单独提示
+- **更新窗口直接给下载链接**：弹窗里除扩展本身（一键安装包 / 单独 zip）外，
+  还列出原生宿主的完整包与精简包，资产名按版本现算，不会串版本
 - **native-host 下载提示**：未安装宿主时，面板显示下载入口，按当前浏览器下载对应的宿主包；
   可关闭本次提示
 - **三条通道自动回退**：页面直连 → 后台 Service Worker → 分片下载，主地址失败自动换备用 CDN
@@ -53,6 +57,23 @@
 这是 Chromium 内核扩展（Manifest V3），Chromium 系浏览器都用「加载已解压的扩展程序」这种方式安装。
 
 > 用 release 里的压缩包的话：**先解压**，再选解压出来的那个文件夹。
+
+### 最省事：一键安装脚本
+
+Release 里的 `bili-dl-chromium-quick-install-vX.Y.Z.zip` 里有两样东西：
+`install-chromium.cmd` 和 `install-chromium.ps1`。把这一整个 zip 解压出来，
+然后**双击 `install-chromium.cmd`**，它会：
+
+- 自动从 GitHub 下载最新版扩展（同目录放了 `extension.zip` 就用本地的，离线也能装）
+- 解压到固定目录 `%LOCALAPPDATA%\BiliDlExtension`
+- 读出 Windows 的**默认浏览器**（Chrome / Edge / Brave / Vivaldi / 国产 Chromium 壳都能认），
+  用它打开扩展管理页；默认浏览器是 Firefox 时会提示改用 Chrome / Edge
+- 打印剩下的三步，并把要选的文件夹路径用绿色标出来
+
+浏览器不允许脚本替你点最后三下，所以「开发者模式 → 加载已解压的扩展程序 → 选文件夹」
+还得手动点。**以后更新只要重跑脚本 + 在卡片上点「重新加载」，不用再选文件夹。**
+
+> 注意：Chrome 134 起，这种解压加载的扩展只在「开发者模式」开着时才启用，请别关掉它。
 
 ### 各浏览器加载步骤
 
@@ -85,7 +106,9 @@
 不装也能用（走浏览器内重封装 / 内置编码器）。
 
 宿主是**独立的一次性安装**，不在扩展包里 —— 到本仓库 Releases 下载
-`bili-dl-native-host-vX.Y.Z.zip` 并解压到固定文件夹，然后在 `native-host` 里依次运行：
+`bili-dl-native-host-vX.Y.Z-full.zip`（**内含 ffmpeg，约 38MB，最省事**）或
+`bili-dl-native-host-vX.Y.Z.zip`（不含 ffmpeg，本机已有 FFmpeg 就选它），
+解压到固定文件夹，然后在 `native-host` 里依次运行：
 
 ```bat
 build-host.cmd     :: 编译出 host.exe 与 find-ffmpeg.exe（Windows 自带 csc，无需装 SDK）
@@ -228,6 +251,12 @@ Unlike "sniff the highest quality" tools it does not guess: whatever the API han
 - **Update reminder** — checks the latest GitHub release on every page start; when a newer version
   exists you can download the build for the current browser, open the release page, skip that
   version (the next one will prompt again), or close the prompt for this page
+- **Manual update check** — a "Check for updates" button in Settings; it ignores both the
+  once-per-page rule and a previously skipped version, and reports "already up to date",
+  a network failure or "a download is running" separately
+- **Direct links inside the update dialog** — besides the extension itself (one-click installer /
+  plain zip), the dialog lists the full and slim native-host builds; asset names are derived from
+  the version, so they can never point at the wrong release
 - **Native-host download hint** — when no native host is detected, the panel shows a download
   entry for the matching browser package; the hint can be closed for the current page
 - **Three fallback channels** — direct page fetch → background Service Worker → split downloads, with automatic backup-CDN retries
@@ -238,6 +267,24 @@ Unlike "sniff the highest quality" tools it does not guess: whatever the API han
 This is a Chromium extension (Manifest V3), so every Chromium-based browser installs it the same way: **Load unpacked**.
 
 > Using the ZIP from Releases? **Unzip it first**, then select the unzipped folder.
+
+### Easiest: the one-click installer
+
+`bili-dl-chromium-quick-install-vX.Y.Z.zip` in Releases contains
+`install-chromium.cmd` and `install-chromium.ps1`. Unzip that archive, then
+**double-click `install-chromium.cmd`**. It will:
+
+- download the latest build from GitHub (or use `extension.zip` sitting next to it, so it works offline)
+- unpack into the fixed folder `%LOCALAPPDATA%\BiliDlExtension`
+- read Windows' **default browser** (Chrome / Edge / Brave / Vivaldi / Chinese Chromium shells all
+  qualify) and open its extensions page; if the default is Firefox it tells you to use Chrome / Edge
+- print the remaining steps, with the folder to pick highlighted in green
+
+The browser will not let a script click the last three steps for you, so
+"Developer mode → Load unpacked → pick the folder" stays manual.
+**Later updates are just re-running the script and clicking "Reload" — no folder picking again.**
+
+> Note: since Chrome 134, extensions loaded unpacked are only enabled while Developer mode is on.
 
 ### Loading it in each browser
 
@@ -270,7 +317,9 @@ With it, merging runs through your local FFmpeg (faststart output, seekable whil
 mp3 / wav transcoding gets much faster. Without it everything still works (in-browser remux / built-in encoder).
 
 The host is a **separate one-time install** and is not inside the extension package: download
-`bili-dl-native-host-vX.Y.Z.zip` from this repository's Releases, unzip it to a fixed folder, then
+`bili-dl-native-host-vX.Y.Z-full.zip` (**ffmpeg included, ~38MB, the easiest route**) or
+`bili-dl-native-host-vX.Y.Z.zip` (no ffmpeg — pick this one if you already have FFmpeg)
+from this repository's Releases, unzip it to a fixed folder, then
 inside `native-host` run in order:
 
 ```bat

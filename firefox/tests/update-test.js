@@ -31,6 +31,7 @@ check('Firefox 安装包名', U.assetName('1.26.0', true) === 'Bilibili-Video-Do
 
 const assets = [
     { name: 'bili-dl-native-host-v1.26.0.zip', browser_download_url: 'https://example/host.zip' },
+    { name: 'bili-dl-native-host-v1.26.0-full.zip', browser_download_url: 'https://example/host-full.zip' },
     { name: 'Bilibili-Video-Downloader-Browser-Extension-v1.26.0.zip', browser_download_url: 'https://example/chrome.zip' },
     { name: 'Bilibili-Video-Downloader-Firefox-v1.26.0.xpi', browser_download_url: 'https://example/firefox.xpi' }
 ];
@@ -40,6 +41,17 @@ check('Firefox 选 xpi', U.pickAsset(assets, 'v1.26.0', true) === 'https://examp
     U.pickAsset(assets, 'v1.26.0', true));
 check('缺包时返回空串', U.pickAsset(assets, '1.27.0', false) === '');
 check('assets 非数组时不抛错', U.pickAsset(null, '1.26.0', false) === '');
+
+log('\n===== 2b. 按资产名取直链（更新弹窗里的宿主两档） =====');
+check('assetUrl 命中完整包', U.assetUrl(assets, 'bili-dl-native-host-v1.26.0-full.zip') === 'https://example/host-full.zip',
+    U.assetUrl(assets, 'bili-dl-native-host-v1.26.0-full.zip'));
+check('assetUrl 命中精简包', U.assetUrl(assets, 'bili-dl-native-host-v1.26.0.zip') === 'https://example/host.zip');
+check('assetUrl 找不到返回空串', U.assetUrl(assets, 'nope.zip') === '');
+check('assetUrl 空名返回空串', U.assetUrl(assets, '') === '');
+check('assetUrl 非数组不抛错', U.assetUrl(null, 'x.zip') === '');
+check('hostAssetName(full) 与 assetUrl 组合可取出完整包',
+    U.assetUrl(assets, U.hostAssetName('1.26.0', false, true)) === 'https://example/host-full.zip',
+    U.hostAssetName('1.26.0', false, true));
 
 log('\n===== 3. 浏览器识别 / 宿主包名 =====');
 const uaChrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -62,6 +74,20 @@ check('Chrome 宿主包名', U.hostAssetName('v1.26.0', false) === 'bili-dl-nati
     U.hostAssetName('v1.26.0', false));
 check('Firefox 宿主包名', U.hostAssetName('1.26.0', true) === 'bili-dl-native-host-firefox-v1.26.0.zip',
     U.hostAssetName('1.26.0', true));
+check('Chrome 完整宿主包名', U.hostAssetName('v1.27.1', false, true) === 'bili-dl-native-host-v1.27.1-full.zip',
+    U.hostAssetName('v1.27.1', false, true));
+check('Firefox 完整宿主包名', U.hostAssetName('1.27.1', true, true) === 'bili-dl-native-host-firefox-v1.27.1-full.zip',
+    U.hostAssetName('1.27.1', true, true));
+check('不传 full 时仍是精简包名（向后兼容）',
+    U.hostAssetName('1.27.1', false) === 'bili-dl-native-host-v1.27.1.zip',
+    U.hostAssetName('1.27.1', false));
+check('Chromium 一键安装包名',
+    U.quickInstallAssetName('v1.27.1') === 'bili-dl-chromium-quick-install-v1.27.1.zip',
+    U.quickInstallAssetName('v1.27.1'));
+check('一键安装包名忽略 v 前缀',
+    U.quickInstallAssetName('1.27.1') === 'bili-dl-chromium-quick-install-v1.27.1.zip');
+check('一键安装包名与 hostAssetName 不撞名',
+    U.quickInstallAssetName('1.27.1') !== U.hostAssetName('1.27.1', false, true));
 
 log('\n===== 4. 发行版判断（Chromium 不能因为 browser 对象被误判） =====');
 const chromeManifest = { version: '1.26.0', name: chromeName };
