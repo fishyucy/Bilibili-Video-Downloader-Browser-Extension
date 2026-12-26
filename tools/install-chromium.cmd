@@ -17,12 +17,13 @@ rem  Usage 2 (offline): put this file next to extension.zip, then double-click.
 rem ===========================================================================
 
 chcp 65001 >nul
-title Bilibili Downloader - Install (Chromium)
+title BiliDL Install (Chromium) / B站下载器 一键安装
 cd /d "%~dp0"
 
 if not exist ".\install-chromium.ps1" (
     echo.
     echo   install-chromium.ps1 is missing - both files must stay in one folder.
+    echo   install-chromium.ps1 缺失 - 两个文件必须放在同一个文件夹里.
     echo.
     pause
     exit /b 1
@@ -32,6 +33,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\install-chromium.ps1"
 if errorlevel 1 (
     echo.
     echo   Installation did not finish. See the messages above.
+    echo   安装未完成, 请查看上面的提示.
     echo.
 )
 

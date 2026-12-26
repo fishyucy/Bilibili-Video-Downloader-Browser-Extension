@@ -9,10 +9,11 @@
 // 之后离线复用。样本可由 --refresh 强制重新拉取（直链约 10 分钟过期）。
 // then reuses them offline. Pass --refresh to force a re-download (direct URLs expire after ~10 minutes).
 //
-// 覆盖两条路径：
-// Covers two paths:
-//   A. 真实原样（B 站实际形态：视频轨 1 / 音频轨 2，无需改编号，全零拷贝）
-//   A. As-is (how Bilibili really ships it: video track 1 / audio track 2, no renumbering, all zero-copy)
+// 输出布局（按 VLC 3.0.23 实测结论）：每个 moof 同时含 video 与 audio 两个 traf、共享一个 mdat。
+// Output layout (measured against VLC 3.0.23): each moof carries both a video traf and an
+// audio traf, sharing one mdat.
+//   A. 真实原样（B 站实际形态：视频轨 1 / 音频轨 2，无需改编号）
+//   A. As-is (how Bilibili really ships it: video track 1 / audio track 2, no renumbering)
 //   B. 人为把音频轨编号改成 1，验证 track_ID 改写路径
 //   B. Audio track forced to 1, to exercise the track_ID rewrite path
 // ===========================================================================
@@ -58,15 +59,25 @@ function trexIds(buf) {
     const mvex = kids(buf, moov).find(x => x.type === 'mvex');
     return kids(buf, mvex).filter(x => x.type === 'trex').map(x => u32(buf, x.start + 12));
 }
-function moofIds(buf) {
-    const ids = [];
-    for (const b of topBoxes(buf)) {
-        if (b.type !== 'moof') continue;
-        const tr = kids(buf, b).find(x => x.type === 'traf');
+function moofsOf(buf) { return topBoxes(buf).filter(x => x.type === 'moof'); }
+// 每个 moof 里的所有 traf 的 track_ID（新布局：每个 moof 应为 [1,2]）
+// All traf track IDs inside one moof (new layout: [1,2] per moof)
+function moofTrafIds(buf, moof) {
+    return kids(buf, moof).filter(x => x.type === 'traf').map(tr => {
         const tf = kids(buf, tr).find(x => x.type === 'tfhd');
-        ids.push(u32(buf, tf.start + 12));
-    }
-    return ids;
+        return u32(buf, tf.start + 12);
+    });
+}
+function mfhdSeqs(buf) { return moofsOf(buf).map(m => u32(buf, kids(buf, m).find(x => x.type === 'mfhd').start + 12)); }
+function tfdtOf(buf, traf) {
+    const td = kids(buf, traf).find(x => x.type === 'tfdt');
+    if (!td) return null;
+    return buf[td.start + 8] === 1 ? u64(buf, td.start + 12) : u32(buf, td.start + 12);
+}
+function mdatPayloadBytes(buf) {
+    let s = 0;
+    for (const b of topBoxes(buf)) if (b.type === 'mdat') s += b.size - b.hs;
+    return s;
 }
 function keptFragmentBytes(src) {
     const moov = topBoxes(src).find(x => x.type === 'moov');
@@ -94,8 +105,6 @@ async function fetchSamples(force) {
 
     // CDN 偶发中断（本仓库真实遇到过 terminated），所以主地址失败就换备用地址、再重试
     // CDNs drop connections occasionally (this repo really hit "terminated"), so fall back to the backup URL and retry
-    // dash 流本身自带 baseUrl + backupUrl，扩展端也是同一套兜底逻辑
-    // Every dash stream ships baseUrl + backupUrl; the extension uses the same fallback logic
     async function download(urls, file) {
         let lastErr = null;
         for (let round = 0; round < 2; round++) {
@@ -149,25 +158,56 @@ function validate(buf, tag, srcV, srcA) {
     const mvhd = kids(buf, moov).find(x => x.type === 'mvhd');
     check(tag + ' | mvhd.next_track_ID = 3', u32(buf, mvhd.start + mvhd.size - 4) === 3);
 
-    const mids = moofIds(buf);
-    check(tag + ' | moof 的 track_ID ⊂ {1,2}', mids.every(x => x === 1 || x === 2), Array.from(new Set(mids)).join(','));
-    check(tag + ' | 视频 moof 数一致', mids.filter(x => x === 1).length === srcV.moofCount, mids.filter(x => x === 1).length);
-    check(tag + ' | 音频 moof 数一致', mids.filter(x => x === 2).length === srcA.moofCount, mids.filter(x => x === 2).length);
-    check(tag + ' | moof 交错排列', mids.slice(0, 8).join(',') === '1,2,1,2,1,2,1,2', mids.slice(0, 8).join(','));
+    const moofs = moofsOf(buf);
+    const per = moofs.map(m => moofTrafIds(buf, m));
+    const all = [].concat(...per);
+    check(tag + ' | 每个 moof 同时含 1(video)+2(audio) 两个 traf',
+        per.every(a => a.length === 2 && a.indexOf(1) >= 0 && a.indexOf(2) >= 0),
+        per.slice(0, 3).map(a => a.join('+')).join(' | '));
+    check(tag + ' | moof 数 = max(两轨片段数)', moofs.length === Math.max(srcV.moofCount, srcA.moofCount), moofs.length);
+    check(tag + ' | 视频 traf 数一致', all.filter(x => x === 1).length === srcV.moofCount, all.filter(x => x === 1).length);
+    check(tag + ' | 音频 traf 数一致', all.filter(x => x === 2).length === srcA.moofCount, all.filter(x => x === 2).length);
+
+    const seqs = mfhdSeqs(buf);
+    check(tag + ' | mfhd 序号连续 1..N', seqs.every((s, i) => s === i + 1),
+        seqs.length + ' 个，' + seqs[0] + '..' + seqs[seqs.length - 1]);
+
+    // 每轨的 tfdt 在文件内单调不减（同轨同单位，不必换算）
+    // Per-track tfdt is non-decreasing in file order (same track, same units)
+    const times = { 1: [], 2: [] };
+    for (const m of moofs) {
+        for (const tr of kids(buf, m).filter(x => x.type === 'traf')) {
+            const tf = kids(buf, tr).find(x => x.type === 'tfhd');
+            const id = u32(buf, tf.start + 12);
+            (times[id] = times[id] || []).push(tfdtOf(buf, tr));
+        }
+    }
+    check(tag + ' | 视频 traf tfdt 单调不减', times[1].every((v, i) => i === 0 || v >= times[1][i - 1]));
+    check(tag + ' | 音频 traf tfdt 单调不减', times[2].every((v, i) => i === 0 || v >= times[2][i - 1]));
 
     let bad = 0;
     for (let i = 0; i < top.length - 1; i++) if (top[i].type === 'moof' && top[i + 1].type !== 'mdat') bad++;
     check(tag + ' | 每个 moof 紧跟 mdat', bad === 0);
 
-    const expect = keptFragmentBytes(srcV.buf) + keptFragmentBytes(srcA.buf);
-    const got = buf.length - moov.end;
-    check(tag + ' | 保留盒子字节守恒', got === expect, got + ' vs ' + expect);
+    // 数据守恒：输出全部 mdat 的 payload = 两个输入的全部 mdat payload 之和
+    // Data conservation: output mdat payload total == sum of both inputs' mdat payloads
+    const expectPayload = mdatPayloadBytes(srcV.buf) + mdatPayloadBytes(srcA.buf);
+    const gotPayload = mdatPayloadBytes(buf);
+    check(tag + ' | mdat 数据字节守恒', gotPayload === expectPayload, gotPayload + ' vs ' + expectPayload);
+
+    // 双 traf 合并后，每个成对片段少了 moof 头 8 + mfhd 16 + mdat 头 8 = 32 字节
+    // After pairing, each pair saves 32 bytes (moof header 8 + mfhd 16 + mdat header 8)
+    const pairs = Math.min(srcV.moofCount, srcA.moofCount);
+    const inFrag = keptFragmentBytes(srcV.buf) + keptFragmentBytes(srcA.buf);
+    const outFrag = buf.length - moov.end;
+    check(tag + ' | 片段区缩小 = 合并对数 × 32',
+        inFrag - outFrag === pairs * 32, (inFrag - outFrag) + ' vs ' + pairs * 32);
 
     const sm = kids(srcV.buf, topBoxes(srcV.buf).find(x => x.type === 'moov')).find(x => x.type === 'mvhd');
     const sOff = sm.start + 12 + (srcV.buf[sm.start + 8] === 1 ? 16 : 8);
     const mOff = mvhd.start + 12 + (buf[mvhd.start + 8] === 1 ? 16 : 8);
     check(tag + ' | mvhd 时长保留', u32(buf, mOff) === u32(srcV.buf, sOff) && u32(buf, mOff + 4) === u32(srcV.buf, sOff + 4));
-    return mids;
+    return { moofs, per, all };
 }
 
 (async () => {
@@ -175,29 +215,27 @@ function validate(buf, tag, srcV, srcA) {
 
     const vBuf = fs.readFileSync(path.join(SAMPLES, 'video.m4s'));
     const aBuf = fs.readFileSync(path.join(SAMPLES, 'audio.m4s'));
-    const srcV = { buf: vBuf, moofCount: moofIds(vBuf).length };
-    const srcA = { buf: aBuf, moofCount: moofIds(aBuf).length };
+    const srcV = { buf: vBuf, moofCount: moofsOf(vBuf).length };
+    const srcA = { buf: aBuf, moofCount: moofsOf(aBuf).length };
     log('视频 ' + vBuf.length + 'B / ' + srcV.moofCount + ' 段；音频 ' + aBuf.length + 'B / ' + srcA.moofCount + ' 段');
 
     log('\n--- 用例 A：真实原样 ---');
     const t0 = Date.now();
     const bA = Buffer.from(await (await BiliMux.merge(new Blob([vBuf]), new Blob([aBuf]))).arrayBuffer());
     log('输出 ' + bA.length + 'B，耗时 ' + (Date.now() - t0) + 'ms');
-    validate(bA, 'A', srcV, srcA);
+    const resA = validate(bA, 'A', srcV, srcA);
 
-    const vMoof0 = topBoxes(vBuf).filter(x => x.type === 'moof')[0];
-    const outMoof0 = topBoxes(bA).filter(x => x.type === 'moof')[0];
-    check('A | 首个视频 moof 逐字节一致',
-        Buffer.compare(bA.slice(outMoof0.start, outMoof0.end), vBuf.slice(vMoof0.start, vMoof0.end)) === 0);
+    const ids0 = moofTrafIds(bA, resA.moofs[0]);
+    check('A | 首个 moof 的 traf 顺序为 视频,音频', ids0.join(',') === '1,2', ids0.join(','));
 
     log('\n--- 用例 B：音频轨编号改成 1（走改写路径）---');
     const aPatched = patchAudioIdsTo1(Buffer.from(aBuf));
     const bB = Buffer.from(await (await BiliMux.merge(new Blob([vBuf]), new Blob([aPatched]))).arrayBuffer());
     log('输出 ' + bB.length + 'B');
-    const idsB = validate(bB, 'B', srcV, srcA);
+    const resB = validate(bB, 'B', srcV, srcA);
     check('B | 改写后与 A 等长', bB.length === bA.length);
-    check('B | 音频分片全部为 2', idsB.filter((_, i) => i % 2 === 1).every(x => x === 2));
-    check('B | 视频分片仍为 1', idsB.filter((_, i) => i % 2 === 0).every(x => x === 1));
+    check('B | 音频 traf 全部改写为 2', resB.all.filter(x => x === 2).length === srcA.moofCount);
+    check('B | 视频 traf 全部仍为 1', resB.all.filter(x => x === 1).length === srcV.moofCount);
 
     log('\n===== 结果 =====');
     checks.forEach(c => log(c));

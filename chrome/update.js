@@ -100,6 +100,22 @@
         return assetUrl(assets, assetName(version, firefox));
     }
 
+    // 资产名 → 角色 id（更新弹窗据此显示当前语言的易懂名称与说明；也用于排序）
+    // Asset name -> role id (the update dialog shows a localised label/description per role,
+    // and sorts by it). Full packages must be tested before slim ones -- both end in .zip.
+    function assetRole(name) {
+        var n = String(name || '');
+        if (/^Bilibili-Video-Downloader-Browser-Extension-v[^/]+\.zip$/i.test(n)) return 'chromiumExt';
+        if (/^bili-dl-chromium-quick-install-v[^/]+\.zip$/i.test(n)) return 'chromiumQuick';
+        if (/^bili-dl-chromium-latest\.zip$/i.test(n)) return 'chromiumLatest';
+        if (/^Bilibili-Video-Downloader-Firefox-v[^/]+\.xpi$/i.test(n)) return 'firefoxExt';
+        if (/^bili-dl-native-host-firefox-v[^/]+-full\.zip$/i.test(n)) return 'hostFirefoxFull';
+        if (/^bili-dl-native-host-firefox-v[^/]+\.zip$/i.test(n)) return 'hostFirefoxSlim';
+        if (/^bili-dl-native-host-v[^/]+-full\.zip$/i.test(n)) return 'hostChromiumFull';
+        if (/^bili-dl-native-host-v[^/]+\.zip$/i.test(n)) return 'hostChromiumSlim';
+        return '';
+    }
+
     return {
         normalize: normalize,
         isNewer: isNewer,
@@ -110,6 +126,7 @@
         isFirefoxBuild: isFirefoxBuild,
         browserLabel: browserLabel,
         assetUrl: assetUrl,
-        pickAsset: pickAsset
+        pickAsset: pickAsset,
+        assetRole: assetRole
     };
 });

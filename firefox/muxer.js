@@ -177,6 +177,22 @@
     // mvhd.next_track_ID is the last field (true for both v0 and v1)
     function patchMvhdNextTrackId(buf, nextId) { writeU32(buf, buf.length - 4, nextId); }
 
+    // mfhd 的 sequence_number：VLC 会检查它沿文件连续递增，不连续就报
+    // "Fragment sequence discontinuity detected" 并可能丢帧、卡顿。两条流各自的序列号都是
+    // 1,2,3…，交错后变成 1,1,2,2…，所以合并时必须重排成全局 1,2,3…
+    // mfhd.sequence_number: VLC expects it to increase by 1 across the file; when it does not,
+    // it logs "Fragment sequence discontinuity detected" and may drop frames. Both tracks ship
+    // 1,2,3... of their own, so interleaving yields 1,1,2,2... -- renumber globally on merge.
+    function patchMoofSequence(buf, seq) {
+        var kids = parseBoxes(buf, 8, buf.length);
+        for (var i = 0; i < kids.length; i++) {
+            if (kids[i].type !== 'mfhd') continue;
+            // full box: 8-byte header + 4-byte version/flags -> sequence at +12
+            writeU32(buf, kids[i].start + 12, seq);
+            return;
+        }
+    }
+
     function patchMoofTrackId(buf, oldId, newId) {
         var children = parseBoxes(buf, 8, buf.length);
         for (var i = 0; i < children.length; i++) {
@@ -253,16 +269,95 @@
         return groups;
     }
 
-    async function pushGroup(parts, blob, group, needPatch, oldId, newId) {
+    // 双轨合并（新布局）：每个 moof 同时装 video 与 audio 两个 traf、共享一个 mdat。
+    // 为什么必须这样（全部对 VLC 3.0.23 实测过）：
+    //  - 逐片段交错（per-track moof interleave）→ VLC 把音频判迟到 3.6s 逐帧丢掉，声音断续；
+    //  - 按轨分块（视频段全在前、音频在后）→ 实时播放时 VLC 顺序读到视频段，音频在文件尾读不到，全程无声；
+    //  - 单轨 m4s 直放、ffmpeg 生成的双 traf fMP4 → 都正常。
+    // 所以把第 i 个视频片段与第 i 个音频片段合成一个 moof：mfhd(全局序号) + trafV + trafA，
+    // 紧跟一个 mdat（先 video 数据、后 audio 数据），并把两个 trun.data_offset 重算到新 moof 起点。
+    // Dual-track fragments: every moof carries both a video traf and an audio traf sharing one
+    // mdat (the shape ffmpeg emits). Measured against VLC 3.0.23: per-track interleaved moofs
+    // make it drop audio as ~3.6s late; grouping all video first makes realtime playback never
+    // reach the audio block (silent); single-track m4s and ffmpeg dual-traf fMP4 play cleanly.
+    // Pair the i-th video fragment with the i-th audio one: mfhd(global seq) + trafV + trafA,
+    // one mdat (video bytes then audio bytes), both trun.data_offset recomputed vs the new moof.
+    function patchTrafTrackId(traf, oldId, newId) {
+        var kids = parseBoxes(traf, 8, traf.length);
+        for (var i = 0; i < kids.length; i++) {
+            if (kids[i].type !== 'tfhd') continue;
+            var off = kids[i].start + 12;
+            if (off + 4 <= traf.length && u32(traf, off) === oldId) writeU32(traf, off, newId);
+        }
+    }
+
+    function patchTrafDataOffset(traf, newOffset) {
+        var kids = parseBoxes(traf, 8, traf.length);
+        for (var i = 0; i < kids.length; i++) {
+            if (kids[i].type !== 'trun') continue;
+            var f = (traf[kids[i].start + 9] << 16) | (traf[kids[i].start + 10] << 8) | traf[kids[i].start + 11];
+            if (!(f & 1)) continue;   // 没有 data-offset-present 标志
+            writeU32(traf, kids[i].start + 16, newOffset);
+        }
+    }
+
+    // 从一组（moof + mdat）里取出 traf 字节（必要时改写 track_ID）与 mdat 数据（Blob 视图，零拷贝）
+    // From one group (moof + mdat): the traf bytes (track_ID rewritten when needed) and the
+    // mdat payload as a Blob view (zero-copy).
+    async function collectPart(blob, group, needPatch, oldId, newId) {
+        var traf = null, data = null;
         for (var i = 0; i < group.length; i++) {
-            var item = group[i];
-            if (item.type === 'moof' && needPatch) {
-                var buf = new Uint8Array(await blob.slice(item.start, item.end).arrayBuffer());
-                patchMoofTrackId(buf, oldId, newId);
-                parts.push(buf);
-            } else {
-                parts.push(blob.slice(item.start, item.end));
+            var it = group[i];
+            if (it.type === 'moof') {
+                var mb = new Uint8Array(await blob.slice(it.start, it.end).arrayBuffer());
+                var kids = parseBoxes(mb, 8, mb.length);
+                for (var k = 0; k < kids.length; k++) {
+                    if (kids[k].type !== 'traf') continue;
+                    traf = mb.slice(kids[k].start, kids[k].end);
+                }
+            } else if (it.type === 'mdat') {
+                var hb = new Uint8Array(await blob.slice(it.start, Math.min(it.end, it.start + 16)).arrayBuffer());
+                var hs = u32(hb, 0) === 1 ? 16 : 8;
+                data = blob.slice(it.start + hs, it.end);
             }
+        }
+        if (traf && needPatch) patchTrafTrackId(traf, oldId, newId);
+        return { traf: traf, data: data };
+    }
+
+    function mfhdBox(seq) {
+        var x = new Uint8Array(16);
+        writeU32(x, 0, 16);
+        x[4] = 0x6d; x[5] = 0x66; x[6] = 0x68; x[7] = 0x64;   // 'mfhd'
+        writeU32(x, 8, 0);        // version / flags
+        writeU32(x, 12, seq);     // sequence_number
+        return x;
+    }
+
+    async function pushDualFragment(parts, seq, videoBlob, vGroup, needVPatch, vId, audioBlob, aGroup, needAPatch, aId) {
+        var vp = vGroup ? await collectPart(videoBlob, vGroup, needVPatch, vId, 1) : null;
+        var ap = aGroup ? await collectPart(audioBlob, aGroup, needAPatch, aId, 2) : null;
+        var trafV = vp && vp.traf, trafA = ap && ap.traf;
+        var lenV = vp && vp.data ? vp.data.size : 0;
+        var lenA = ap && ap.data ? ap.data.size : 0;
+
+        var moofSize = 8 + 16 + (trafV ? trafV.length : 0) + (trafA ? trafA.length : 0);
+        var dataPos = moofSize + 8;                 // mdat 8 字节头之后
+        if (trafV) { patchTrafDataOffset(trafV, dataPos); dataPos += lenV; }
+        if (trafA) { patchTrafDataOffset(trafA, dataPos); }
+
+        var payload = [mfhdBox(seq)];
+        if (trafV) payload.push(trafV);
+        if (trafA) payload.push(trafA);
+        parts.push(makeBox('moof', payload));
+
+        if (lenV + lenA > 0) {
+            var mh = new Uint8Array(8);
+            writeU32(mh, 0, 8 + lenV + lenA);
+            mh[4] = 0x6d; mh[5] = 0x64; mh[6] = 0x61; mh[7] = 0x74;   // 'mdat'
+            parts.push(mh);
+            if (lenV) parts.push(vp.data);
+            if (lenA) parts.push(ap.data);
         }
     }
 
@@ -344,10 +439,10 @@
         }
         var newMoov = makeBox('moov', moovPayload);
 
-        // 分片区：逐盒扫描 → 分组 → 交错
-        // Fragment region: scan box by box -> group -> interleave
-        var vGroups = await buildGroups(videoBlob, vHead.headerEnd, onStatus, 15, 30);
-        var aGroups = await buildGroups(audioBlob, aHead.headerEnd, onStatus, 45, 25);
+        // 分片区：逐盒扫描 → 分组 → 输出
+        // Fragment region: scan box by box -> group -> emit
+        var vGroups = await buildGroups(videoBlob, vHead.headerEnd, onStatus, 15, 30, 0);
+        var aGroups = await buildGroups(audioBlob, aHead.headerEnd, onStatus, 45, 25, 0);
         if (!vGroups.length || !aGroups.length) throw new Error('分片区为空，无法合并');
 
         var parts = [];
@@ -357,12 +452,18 @@
 
         var needVPatch = vId !== NEW_V;
         var needAPatch = aId !== NEW_A;
-        var max = Math.max(vGroups.length, aGroups.length);
 
-        for (var g = 0; g < max; g++) {
-            if (g < vGroups.length) await pushGroup(parts, videoBlob, vGroups[g], needVPatch, vId, NEW_V);
-            if (g < aGroups.length) await pushGroup(parts, audioBlob, aGroups[g], needAPatch, aId, NEW_A);
-            if (g % 20 === 0) report('合并', Math.round(72 + (g / max) * 25));
+        // 第 i 个视频片段 + 第 i 个音频片段 → 一个双 traf moof（原因见 pushDualFragment 注释）。
+        // 某一轨先耗尽时，剩下的片段各自单独成一个 moof（只有一条 traf），不会丢数据。
+        // Pair the i-th video fragment with the i-th audio fragment into one dual-traf moof
+        // (reasoning at pushDualFragment). When one track runs out first, the remaining
+        // fragments still get their own single-traf moof -- nothing is dropped.
+        var n = Math.max(vGroups.length, aGroups.length);
+        for (var i = 0; i < n; i++) {
+            await pushDualFragment(parts, i + 1,
+                videoBlob, i < vGroups.length ? vGroups[i] : null, needVPatch, vId,
+                audioBlob, i < aGroups.length ? aGroups[i] : null, needAPatch, aId);
+            if (i % 20 === 0) report('合并', Math.round(72 + (i / n) * 25));
         }
 
         report('合并', 98);
@@ -378,6 +479,7 @@
         _internal: {
             readBoxAt: readBoxAt, parseBoxes: parseBoxes, readHeaderRegion: readHeaderRegion,
             readTrakId: readTrakId, patchMoofTrackId: patchMoofTrackId, findBox: findBox,
+            patchMoofSequence: patchMoofSequence,
             u32: u32, typeAt: typeAt
         }
     };

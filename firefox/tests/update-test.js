@@ -89,6 +89,17 @@ check('一键安装包名忽略 v 前缀',
 check('一键安装包名与 hostAssetName 不撞名',
     U.quickInstallAssetName('1.27.1') !== U.hostAssetName('1.27.1', false, true));
 
+log('\n===== 3b. 资产角色识别（弹窗本地化名称/说明用） =====');
+check('role | Chrome/Edge 扩展', U.assetRole('Bilibili-Video-Downloader-Browser-Extension-v1.27.1.zip') === 'chromiumExt', U.assetRole('Bilibili-Video-Downloader-Browser-Extension-v1.27.1.zip'));
+check('role | Chrome/Edge 一键安装包', U.assetRole('bili-dl-chromium-quick-install-v1.27.1.zip') === 'chromiumQuick', U.assetRole('bili-dl-chromium-quick-install-v1.27.1.zip'));
+check('role | 脚本固定名副本', U.assetRole('bili-dl-chromium-latest.zip') === 'chromiumLatest', U.assetRole('bili-dl-chromium-latest.zip'));
+check('role | Firefox 扩展', U.assetRole('Bilibili-Video-Downloader-Firefox-v1.27.1.xpi') === 'firefoxExt', U.assetRole('Bilibili-Video-Downloader-Firefox-v1.27.1.xpi'));
+check('role | Chrome 宿主完整包（先于精简包判断）', U.assetRole('bili-dl-native-host-v1.27.1-full.zip') === 'hostChromiumFull', U.assetRole('bili-dl-native-host-v1.27.1-full.zip'));
+check('role | Chrome 宿主精简包', U.assetRole('bili-dl-native-host-v1.27.1.zip') === 'hostChromiumSlim', U.assetRole('bili-dl-native-host-v1.27.1.zip'));
+check('role | Firefox 宿主完整包（先于精简包判断）', U.assetRole('bili-dl-native-host-firefox-v1.27.1-full.zip') === 'hostFirefoxFull', U.assetRole('bili-dl-native-host-firefox-v1.27.1-full.zip'));
+check('role | Firefox 宿主精简包', U.assetRole('bili-dl-native-host-firefox-v1.27.1.zip') === 'hostFirefoxSlim', U.assetRole('bili-dl-native-host-firefox-v1.27.1.zip'));
+check('role | 未知资产返回空串', U.assetRole('something-else.bin') === '' && U.assetRole('') === '' && U.assetRole(null) === '');
+
 log('\n===== 4. 发行版判断（Chromium 不能因为 browser 对象被误判） =====');
 const chromeManifest = { version: '1.26.0', name: chromeName };
 const fxManifest = { version: '1.26.0', name: firefoxName, browser_specific_settings: { gecko: { id: 'bili-dl@fishyucy.github.io' } } };

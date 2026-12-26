@@ -136,10 +136,11 @@
     // display=true means the video DOES have a lossless track, audio=null means this account cannot get it.
     function describeHiRes(dash) {
         var f = dash && dash.flac;
-        if (!f) return '该视频没有 Hi-Res 音轨';
-        if (Array.isArray(f.audio) && f.audio.length) return '可下载（' + f.audio.length + ' 条）';
-        if (f.display) return '视频有无损音轨，但当前账号拿不到（需登录且开通大会员）';
-        return '该视频没有提供 Hi-Res 音轨';
+        if (f && Array.isArray(f.audio) && f.audio.length) return '可下载（' + f.audio.length + ' 条）';
+        // B 站网页端可以有 Hi-Res，只是插件检测不到/拿不到这一档（不代表视频没有）—— 与 README 一致
+        // Bilibili's web player can offer Hi-Res; the extension just cannot detect/obtain that tier
+        // (this does not mean the video has none) -- same as the README
+        return '插件检测不到 Hi-Res 音轨（不代表视频没有）';
     }
 
     function describeDolby(dash) {

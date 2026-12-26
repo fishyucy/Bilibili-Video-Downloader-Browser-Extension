@@ -12,6 +12,7 @@ $zipPath = Join-Path $env:TEMP 'ffmpeg-bilidl.zip'
 $url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
 
 Write-Host '正在下载 FFmpeg（约 90MB，来自 GitHub BtbN/FFmpeg-Builds）...' -ForegroundColor Cyan
+Write-Host 'Downloading FFmpeg (~90 MB, from GitHub BtbN/FFmpeg-Builds) ...' -ForegroundColor Cyan
 Write-Host $url
 
 $client = New-Object System.Net.Http.HttpClient
@@ -25,12 +26,12 @@ try {
     $resp = $client.GetAsync($url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).Result
 } catch {
     $client.Dispose()
-    throw ('下载失败或超时（5 分钟）：' + $_.Exception.Message)
+    throw ('下载失败或超时（5 分钟） / download failed or timed out (5 min): ' + $_.Exception.Message)
 }
 if (-not $resp.IsSuccessStatusCode) {
     $code = [int]$resp.StatusCode
     $client.Dispose()
-    throw ('下载失败: HTTP ' + $code)
+    throw ('下载失败 / download failed: HTTP ' + $code)
 }
 
 $total = 0
@@ -50,7 +51,7 @@ try {
             $pct = [int](($loaded / $total) * 100)
             if ($pct -ne $lastPct) {
                 $lastPct = $pct
-                Write-Progress -Activity '下载 FFmpeg' -Status ("$pct%  (" + [int]($loaded / 1MB) + 'MB / ' + [int]($total / 1MB) + 'MB)') -PercentComplete $pct
+                Write-Progress -Activity 'Downloading FFmpeg / 下载 FFmpeg' -Status ("$pct%  (" + [int]($loaded / 1MB) + 'MB / ' + [int]($total / 1MB) + 'MB)') -PercentComplete $pct
             }
         }
     }
@@ -59,15 +60,16 @@ try {
     $inStream.Close()
     $client.Dispose()
 }
-Write-Progress -Activity '下载 FFmpeg' -Completed
+Write-Progress -Activity 'Downloading FFmpeg / 下载 FFmpeg' -Completed
 
 Write-Host '正在解压...' -ForegroundColor Cyan
+Write-Host 'Extracting ...' -ForegroundColor Cyan
 $extractDir = Join-Path $env:TEMP 'ffmpeg-bilidl-extract'
 if (Test-Path -LiteralPath $extractDir) { Remove-Item -LiteralPath $extractDir -Recurse -Force }
 Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
 
 $found = Get-ChildItem -LiteralPath $extractDir -Recurse -Filter 'ffmpeg.exe' | Select-Object -First 1
-if (-not $found) { throw '压缩包里没有找到 ffmpeg.exe' }
+if (-not $found) { throw '压缩包里没有找到 ffmpeg.exe / ffmpeg.exe was not found in the archive' }
 
 if (-not (Test-Path -LiteralPath $binDir)) { New-Item -ItemType Directory -Force -Path $binDir | Out-Null }
 Copy-Item -LiteralPath $found.FullName -Destination (Join-Path $binDir 'ffmpeg.exe') -Force
@@ -75,4 +77,4 @@ Copy-Item -LiteralPath $found.FullName -Destination (Join-Path $binDir 'ffmpeg.e
 Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
 
-Write-Host ('完成：' + (Join-Path $binDir 'ffmpeg.exe')) -ForegroundColor Green
+Write-Host ('完成 / done: ' + (Join-Path $binDir 'ffmpeg.exe')) -ForegroundColor Green

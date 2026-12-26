@@ -36,71 +36,124 @@ try { $OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 $Target = Join-Path $env:LOCALAPPDATA 'BiliDlExtension'
 $Zip    = Join-Path $env:TEMP ('bili-dl-ext-' + [guid]::NewGuid().ToString('N') + '.zip')
 $Url    = 'https://github.com/fishyucy/Bilibili-Video-Downloader-Browser-Extension/releases/latest/download/bili-dl-chromium-latest.zip'
+# 国内加速镜像前缀（与扩展 background.js 的 UPDATE_GH_MIRROR 保持一致）
+# Mainland-China mirror prefix (same as UPDATE_GH_MIRROR in background.js)
+$Mirror = 'https://gh-proxy.org/'
 $Local  = Join-Path $PSScriptRoot 'extension.zip'
+
+# 带整体超时的下载：成功返回 ''，失败返回错误文本。
+# 用 .NET WebClient 异步任务 + Task.Wait(毫秒) 做「整体超时」：连得上但一直不返回也会被掐掉，
+# 不像 Invoke-WebRequest -TimeoutSec 那样在卡住时可能干等几分钟。
+# Download with a hard total timeout: returns '' on success, else the error text.
+# WebClient's async task plus Task.Wait(ms) gives a hard total timeout even when the
+# server accepts but never answers.
+function Save-WithTimeout([string]$uri, [string]$dest, [int]$seconds) {
+    # 成功返回 ''；超时/失败返回双语错误文本。
+    # Returns '' on success, or a bilingual timeout / error text.
+    $wc = New-Object System.Net.WebClient
+    $state = 'fail'
+    $msg = ''
+    try {
+        $task = $wc.DownloadFileTaskAsync($uri, $dest)
+        if ($task.Wait($seconds * 1000)) {
+            $state = ''
+        } else {
+            $state = 'timeout'
+            try { $wc.CancelAsync() } catch { }
+            try { [void]$task.Wait(3000) } catch { }
+        }
+    } catch {
+        $e = $_.Exception
+        if ($e -and $e.InnerException) { $e = $e.InnerException }
+        $msg = [string]$e.Message
+    } finally {
+        try { $wc.Dispose() } catch { }
+    }
+    if ($state -eq '') { return '' }
+    Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+    if ($state -eq 'timeout') { return ('超时（' + $seconds + ' 秒） / timed out after ' + $seconds + ' s') }
+    return ('下载失败 / download failed: ' + $msg)
+}
 
 function Show-Header {
     Write-Host ''
     Write-Host '  ================================================' -ForegroundColor Cyan
     Write-Host '   B站视频/音频下载器 · 一键安装' -ForegroundColor Cyan
+    Write-Host '   Bilibili Video/Audio Downloader - One-click setup' -ForegroundColor Cyan
     Write-Host '  ================================================' -ForegroundColor Cyan
-    Write-Host ('   安装目录：' + $Target)
+    Write-Host ('   安装目录 / Install folder: ' + $Target)
     Write-Host ''
 }
 
-function Fail($message) {
+function Fail([string]$zh, [string]$en) {
     Write-Host ''
-    Write-Host ('  [!] ' + $message) -ForegroundColor Yellow
-    Write-Host ('      安装目录：' + $Target)
+    Write-Host ('  [!] ' + $zh) -ForegroundColor Yellow
+    Write-Host ('  [!] ' + $en) -ForegroundColor Yellow
+    Write-Host ('      安装目录 / Install folder: ' + $Target)
     Write-Host '      如已解压完成，可直接在扩展页用「加载已解压的扩展程序」选择它。'
+    Write-Host '      If the files are already unpacked, pick that folder via "Load unpacked" on the extensions page.'
     Write-Host ''
     exit 1
 }
 
 Show-Header
 
-# ---------- 1. 取安装包 ----------
+# ---------- 1. 取安装包 / obtain the package ----------
 if (Test-Path -LiteralPath $Local) {
     Write-Host '  [1/4] 使用同目录的 extension.zip（离线模式）'
+    Write-Host '  [1/4] Using the extension.zip next to this script (offline mode)'
     Copy-Item -LiteralPath $Local -Destination $Zip -Force
 } else {
-    Write-Host '  [1/4] 正在从 GitHub 下载最新版 …'
-    try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing
-    } catch {
-        Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
-        Fail ('下载失败：' + $_.Exception.Message + '。请检查网络后重试，或手动下载扩展 zip。')
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+
+    $timeout = 20
+    Write-Host ('  [1/4] 正在从 GitHub 下载最新版（最多等 ' + $timeout + ' 秒）…')
+    Write-Host ('  [1/4] Downloading the latest build from GitHub (up to ' + $timeout + ' s) ...')
+    $err = Save-WithTimeout $Url $Zip $timeout
+    if ($err -ne '') {
+        # GitHub 直连超时/失败 → 改用国内镜像直链（与扩展「直链」按钮用同一个镜像）
+        # GitHub timed out or failed -> retry through the mainland mirror (same one as the extension's direct link)
+        Write-Host '  GitHub 直连超时或失败，改用国内镜像（gh-proxy.org）重试 …' -ForegroundColor Yellow
+        Write-Host '  GitHub failed or timed out; retrying via the mainland mirror (gh-proxy.org) ...' -ForegroundColor Yellow
+        $err = Save-WithTimeout ($Mirror + $Url) $Zip 60
+        if ($err -ne '') {
+            Fail ('下载失败：' + $err + '。请检查网络后重试，或手动下载扩展 zip。') ('Download failed: ' + $err + '. Check your network and retry, or download the extension zip manually.')
+        }
+        Write-Host '  已从国内镜像下载完成。'
+        Write-Host '  Downloaded via the mainland mirror.'
     }
 }
 
-# ---------- 2. 清空 + 解压 ----------
+# ---------- 2. 清空 + 解压 / clean + unpack ----------
 Write-Host '  [2/4] 解压到安装目录 …'
+Write-Host '  [2/4] Unpacking into the install folder ...'
 try {
     if (Test-Path -LiteralPath $Target) {
         Remove-Item -LiteralPath $Target -Recurse -Force
     }
     Expand-Archive -LiteralPath $Zip -DestinationPath $Target -Force
 } catch {
-    Fail ('解压失败：' + $_.Exception.Message)
+    Fail ('解压失败：' + $_.Exception.Message) ('Unpack failed: ' + $_.Exception.Message)
 } finally {
     Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
 }
 
 $Manifest = Join-Path $Target 'manifest.json'
 if (-not (Test-Path -LiteralPath $Manifest)) {
-    Fail '解压后没有找到 manifest.json，安装包可能不完整。'
+    Fail '解压后没有找到 manifest.json，安装包可能不完整。' 'manifest.json is missing after unpacking -- the package may be incomplete.'
 }
 
-# ---------- 3. 读版本 ----------
-$Version = '未知'
+# ---------- 3. 读版本 / read the version ----------
+$Version = '未知 / unknown'
 try {
     $Version = (Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json).version
 } catch { }
-Write-Host ('  [3/4] 扩展版本：v' + $Version)
+Write-Host ('  [3/4] 扩展版本 / Extension version: v' + $Version)
 
-# ---------- 4. 打开扩展页 ----------
+# ---------- 4. 打开扩展页 / open the extensions page ----------
 Write-Host '  [4/4] 打开扩展管理页 …'
+Write-Host '  [4/4] Opening the extensions page ...'
 
 # 读 Windows 的「默认浏览器」：HKCU 的 UrlAssociations\UserChoice 记着 ProgId，
 # 再用 ProgId 去 HKCR 查启动命令，就能拿到真实的 exe 路径。比逐个猜安装目录准，
@@ -137,14 +190,17 @@ $Browser = ''
 $ExtUrl  = 'chrome://extensions'
 
 if ($DefaultExe -and -not $Unsupported) {
-    Write-Host ('  检测到默认浏览器：' + [IO.Path]::GetFileName($DefaultExe))
+    Write-Host ('  检测到默认浏览器 / Default browser: ' + [IO.Path]::GetFileName($DefaultExe))
     $Browser = $DefaultExe
     if ($DefaultName -eq 'msedge') { $ExtUrl = 'edge://extensions' }
 } elseif ($DefaultName -eq 'firefox') {
     Write-Host '  检测到默认浏览器是 Firefox —— 本包是 Chromium 版，装不进去。' -ForegroundColor Yellow
+    Write-Host '  Default browser is Firefox -- this package is the Chromium build and cannot load there.' -ForegroundColor Yellow
     Write-Host '  火狐请用 Firefox 版（.xpi）；下面改为打开已安装的 Chrome / Edge。' -ForegroundColor Yellow
+    Write-Host '  For Firefox use the Firefox build (.xpi); falling back to an installed Chrome / Edge below.' -ForegroundColor Yellow
 } elseif ($Unsupported) {
     Write-Host ('  默认浏览器是 ' + [IO.Path]::GetFileName($DefaultExe) + '，装不了本扩展，改为查找 Chrome / Edge。')
+    Write-Host ('  Default browser is ' + [IO.Path]::GetFileName($DefaultExe) + ', which cannot load this extension; looking for Chrome / Edge instead.')
 }
 
 # 默认浏览器用不上时按常见安装位置兜底
@@ -168,26 +224,34 @@ if ($Browser) {
         Start-Process -FilePath $Browser -ArgumentList $ExtUrl
     } catch {
         Write-Host '  [!] 浏览器没能自动打开扩展页，请手动打开 chrome://extensions' -ForegroundColor Yellow
+        Write-Host '  [!] The browser could not open the extensions page; open chrome://extensions manually.' -ForegroundColor Yellow
     }
 } else {
     Write-Host '  [!] 没找到 Chrome / Edge，请手动打开 chrome://extensions 或 edge://extensions' -ForegroundColor Yellow
+    Write-Host '  [!] No Chrome / Edge found; open chrome://extensions or edge://extensions manually.' -ForegroundColor Yellow
 }
 
 Write-Host ''
 Write-Host '  ------------------------------------------------'
 Write-Host '  还差最后 3 步（浏览器要求手动确认，无法自动完成）：'
+Write-Host '  Last 3 steps (the browser requires these to be done by hand):'
 Write-Host ''
 Write-Host '    1. 打开右上角的「开发者模式」开关'
+Write-Host '       Turn on the "Developer mode" switch at the top right'
 Write-Host '    2. 点「加载已解压的扩展程序」'
+Write-Host '       Click "Load unpacked"'
 Write-Host '    3. 选择这个文件夹：'
+Write-Host '       Pick this folder:'
 Write-Host ('       ' + $Target) -ForegroundColor Green
 Write-Host ''
 Write-Host '  装好之后：打开任意 B 站视频页，右下角就会出现下载面板。'
-Write-Host '  以后更新：重新运行本脚本，然后在扩展卡片上点「重新加载」即可，'
-Write-Host '            不需要再选文件夹。'
+Write-Host '  Once loaded: open any Bilibili video page; the download panel appears at the bottom right.'
 Write-Host ''
-Write-Host '  注意：Chrome 只在「开发者模式」开着时才启用这类扩展，'
-Write-Host '        请不要关掉它。'
+Write-Host '  以后更新：重新运行本脚本，然后在扩展卡片上点「重新加载」即可，不需要再选文件夹。'
+Write-Host '  To update later: run this script again, then click "Reload" on the extension card -- no folder picking.'
+Write-Host ''
+Write-Host '  注意：Chrome 只在「开发者模式」开着时才启用这类扩展，请不要关掉它。'
+Write-Host '  Note: Chrome only keeps unpacked extensions enabled while Developer mode is on; keep it on.'
 Write-Host '  ------------------------------------------------'
 Write-Host ''
 exit 0

@@ -1,6 +1,6 @@
 ﻿================================================================
   B站视频/音频下载器 · INSTRUCTION
-  版本 1.27.1   Chrome / Edge 扩展（Manifest V3）
+  版本 1.27.2   Chrome / Edge 扩展（Manifest V3）
 ================================================================
 
 
@@ -139,13 +139,17 @@
   每次打开 B 站视频页 / 活动页，扩展会在约 5 秒后读取 GitHub 最新正式版
   （只读取公开 Release 信息，不上传任何数据）。发现新版本时弹出提示：
 
-    · 下载 <当前浏览器> 版：按当前浏览器下载对应安装包
-      （Chromium 系 → zip；Firefox → 已签名 xpi）
-    · 去官网下载：打开 GitHub Release 页面
+    弹窗列出该版本 Release 的全部资产（扩展、一键安装包、原生宿主完整包 / 精简包等），
+    每项有易读名称、大小与一句说明，提供三个按钮：
+    · 直链：经国内镜像 gh-proxy.org 下载该文件（弹窗不关，可连续下载多项）
+    · GitHub：打开该资产的 GitHub 下载地址
+    · 官网：打开 GitHub Release 页面
+    弹窗底部另有：
+    · 已完成下载：记为已下载，这个版本不再提醒
     · 这个版本先不更新：记住 vX.Y.Z，发布下一个版本前不再提醒
     · 本次不更新：只在当前页面关闭，下次打开会再次检查
 
-  「这个版本先不更新」会在站点本地存储里记录一个版本号
+  「这个版本先不更新」/「已完成下载」会在站点本地存储里记录一个版本号
   （localStorage: bili-dl:update-skip），其他检查不做缓存。
   想恢复提醒：清除该键或站点数据。
 
@@ -182,7 +186,7 @@
     30232  132K
     30280  192K
     30250  杜比全景声      需要大会员
-    30251  Hi-Res 无损     需要大会员 + 仅 APP 端（见第八节）
+    30251  Hi-Res 无损     需要大会员；插件检测不到（见第八节）
 
   ★ 重点：同一种分辨率通常会同时提供 H.264 / HEVC / AV1 三种编码，
     它们的码率能差好几倍（例如 480P 的 H.264 可能比 1080P 的 AV1 还高）。
@@ -265,10 +269,10 @@
         介意的话改选 4K 或 HDR。
 
   Q：检测不到 Hi-Res 无损音质？
-     A：这不是插件的问题。已实测确认：该音轨属于 APP 端功能，
-        网页接口不下发 —— 换参数、甚至照抄网页播放器自己发的那条请求，
-        拿到的 flac.audio 都是 null。
-        网页端能拿到的最高音质是杜比全景声（若该视频有）或 192K AAC。
+     A：B 站网页端是可以有 Hi-Res 的，只是插件目前检测不到这条音轨
+        —— 换参数、甚至照抄网页播放器自己发的那条请求，拿到的 flac.audio 都是 null。
+        这不代表视频没有无损音轨，只是插件暂时下载不了这一档；
+        插件能拿到的最高音质是杜比全景声（若该视频有）或 192K AAC。
 
   Q：下载出来 0 字节 / 一直失败？
      A：B 站 CDN 的防盗链。扩展会自动改用后台通道重试，
@@ -278,6 +282,11 @@
      A：多半是选了 AV1 / HEVC 而播放器不支持。
         在相同位置把画质改选成 H.264 的同一档，重新下载即可。
         （Windows 自带播放器对 AV1/HEVC 支持有限，推荐 VLC / mpv / PotPlayer）
+
+  Q：用 VLC 播放合并后的视频卡顿、音画不同步、声音断断续续，其他播放器正常？
+     A：1.27.2 之前浏览器内合并生成的片段布局会让 VLC 3.x 误判，现已修复：
+        每个片段同时携带视频与音频两轨（与 ffmpeg 输出一致）。
+        旧版本合并出的文件，用新版重新下载合并一次即可。
 
   Q：暂停之后进度条不动了，是卡死了吗？
      A：不是，暂停就是真的停住读取（实测进度会完全静止），
@@ -398,7 +407,7 @@
 
 ================================================================
   Bilibili Video & Audio Downloader · INSTRUCTION
-  Version 1.27.1   Chrome / Edge extension (Manifest V3)
+  Version 1.27.2   Chrome / Edge extension (Manifest V3)
 ================================================================
 
 
@@ -545,13 +554,17 @@
   after about 5 seconds (public release metadata only; no data is uploaded). When a newer
   version exists it shows a prompt:
 
-    · Download <current browser> build: downloads the package for the current browser
-      (Chromium -> zip; Firefox -> signed xpi)
-    · Open release page: opens the GitHub Release page
+    The dialog lists every asset of that release (extension, one-click installer, full / slim
+    native host, ...) with a friendly name, size and a one-line note, each with three buttons:
+    · Direct: downloads the file via the mainland mirror gh-proxy.org (dialog stays open)
+    · GitHub: opens that asset's GitHub download URL
+    · Website: opens the GitHub Release page
+    Below the list:
+    · Downloaded: marks this version as downloaded and stops prompting it
     · Skip this version: remembers vX.Y.Z and stops prompting until the next version
     · Not this time: closes only for the current page; the next page checks again
 
-  "Skip this version" stores one version string in site localStorage
+  "Skip this version" / "Downloaded" store one version string in site localStorage
   (bili-dl:update-skip); no other update-check caching is used.
   To restore reminders, clear that key or the site data.
 
@@ -589,7 +602,7 @@
     30232  132K
     30280  192K
     30250  Dolby Atmos     premium membership
-    30251  Hi-Res lossless premium membership + app-only (see section 8)
+    30251  Hi-Res lossless premium membership; not detectable by the extension (see section 8)
 
   ★ Key point: one resolution usually ships in three codecs -- H.264 / HEVC / AV1 --
        whose bitrates differ several-fold (480P H.264 can outrank 1080P AV1).
@@ -677,10 +690,11 @@
             so pick 4K or HDR instead if that bothers you.
 
   Q: Hi-Res lossless audio never shows up?
-     A: That is not an extension bug. Measured: the track is an app-only feature and the
-            web API never serves it -- changing parameters, or even replaying the web player's own request
-            verbatim, still returns flac.audio = null.
-            The best the web side offers is Dolby Atmos (when the video has it) or 192K AAC.
+     A: Bilibili's web player can offer Hi-Res, but the extension currently cannot detect that
+            track -- changing parameters, or even replaying the web player's own request verbatim,
+            still returns flac.audio = null. That does not mean the video has no lossless track;
+            the extension just cannot download that tier for now.
+            The best the extension can get is Dolby Atmos (when the video has it) or 192K AAC.
 
   Q: Zero bytes / keeps failing?
      A: CDN hotlink protection. The extension retries through the background channel automatically
@@ -690,6 +704,11 @@
      A: You most likely picked AV1 / HEVC and your player does not support it.
             Re-download the same tier with H.264 selected instead.
             (Windows' built-in player has limited AV1/HEVC support; VLC / mpv / PotPlayer are recommended.)
+
+  Q: VLC stutters, goes out of sync or cuts audio on a merged file while other players are fine?
+     A: Merges made before 1.27.2 used a fragment layout that VLC 3.x mis-handles; fixed now --
+        every fragment carries both the video and audio tracks (the layout ffmpeg emits).
+        Re-merge old downloads with the new version to repair them.
 
   Q: The progress froze after pausing -- is it stuck?
      A: No. Pausing really does stop the reads (progress stays completely still in testing);

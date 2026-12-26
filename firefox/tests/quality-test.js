@@ -219,7 +219,7 @@ check('Hi-Res 选项文案可读', Q.optionLabel(FLAC_STREAM, Q.AUDIO_QUALITY_NA
 
 // ------------------------------------------------- Hi-Res 拿不到的原因判定
 // ------------------------------------------------- Why Hi-Res is unavailable
-log('\n===== 7. Hi-Res 诊断（区分「视频没有」与「账号没权限」）=====');
+log('\n===== 7. Hi-Res 诊断（插件检测不到）=====');
 // 实测原文：BV1tB4y1E7oT 匿名请求返回 flac = {display:true, audio:null}
 // Verbatim measurement: an anonymous request on BV1tB4y1E7oT returns flac = {display:true, audio:null}
 const REAL_ANON_FLAC = { video: [], audio: REAL_AUDIO, flac: { display: true, audio: null }, dolby: { type: 0, audio: null } };
@@ -232,8 +232,8 @@ const d3 = Q.describeHiRes(HAS_FLAC);
 log('  flac={display:true,audio:null} → ' + d1);
 log('  flac=null                    → ' + d2);
 log('  flac={display:true,audio:[…]} → ' + d3);
-check('display=true + audio=null → 判定为「账号拿不到」', d1.indexOf('当前账号拿不到') > 0, d1);
-check('flac 缺失 → 判定为「视频没有」', d2.indexOf('该视频没有') === 0, d2);
+check('display=true + audio=null → 判定为「插件检测不到」', d1.indexOf('插件检测不到') === 0, d1);
+check('flac 缺失 → 判定为「插件检测不到」', d2.indexOf('插件检测不到') === 0, d2);
 check('audio 非空 → 判定为「可下载」', d3.indexOf('可下载') === 0, d3);
 
 const dol1 = Q.describeDolby(REAL_ANON_FLAC);

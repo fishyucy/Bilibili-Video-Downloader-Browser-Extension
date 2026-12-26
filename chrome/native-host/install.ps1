@@ -21,7 +21,7 @@ $hostExe = Join-Path $root 'host.exe'
 $manifestPath = Join-Path $root ($HostName + '.json')
 
 if (-not (Test-Path -LiteralPath $hostExe)) {
-    throw ('未找到 ' + $hostExe + ' —— 请先运行 build-host.cmd 编译宿主')
+    throw ('未找到 / not found: ' + $hostExe + ' —— 请先运行 build-host.cmd 编译宿主 / run build-host.cmd first')
 }
 
 # 1) 写宿主清单
@@ -37,7 +37,7 @@ $manifest = [ordered]@{
 # Note: must be BOM-less UTF-8 -- Chrome can fail to parse JSON that starts with a BOM
 $json = $manifest | ConvertTo-Json -Depth 5
 [System.IO.File]::WriteAllText($manifestPath, $json, (New-Object System.Text.UTF8Encoding($false)))
-Write-Host '[1/3] 已生成宿主清单: ' -NoNewline -ForegroundColor Green
+Write-Host '[1/3] 已生成宿主清单 / Host manifest written: ' -NoNewline -ForegroundColor Green
 Write-Host $manifestPath
 
 # 2) 写注册表（各种 Chromium 系浏览器都写一遍，用不到的不影响）
@@ -47,7 +47,7 @@ Write-Host $manifestPath
 
 function Register-HostKey([string]$subKey, [string]$value) {
     $rk = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($subKey)
-    if ($null -eq $rk) { throw ('CreateSubKey 返回空，无法创建 HKCU\' + $subKey) }
+    if ($null -eq $rk) { throw ('CreateSubKey 返回空 / returned null, cannot create HKCU\' + $subKey) }
     try { $rk.SetValue('', $value, [Microsoft.Win32.RegistryValueKind]::String) }
     finally { $rk.Close() }
 }
@@ -80,7 +80,7 @@ $regSubKeys += 'Software\Tabbit\NativeMessagingHosts\' + $HostName
 
 # 先把数量打出来：应该是 6。少了就说明上面又写错了。
 # Print the count first: it must be 6. Fewer means the lines above are malformed again.
-Write-Host ('[2/3] 待注册注册表键: ' + $regSubKeys.Count + ' 个') -ForegroundColor Cyan
+Write-Host ('[2/3] 待注册注册表键 / Registry keys to register: ' + $regSubKeys.Count) -ForegroundColor Cyan
 
 $failed = @()
 foreach ($sub in $regSubKeys) {
@@ -88,16 +88,16 @@ foreach ($sub in $regSubKeys) {
     try {
         Register-HostKey $sub $manifestPath
         if (Test-HostKey $sub $manifestPath) {
-            Write-Host '[2/3] 已注册: ' -NoNewline -ForegroundColor Green
+            Write-Host '[2/3] 已注册 / Registered: ' -NoNewline -ForegroundColor Green
             Write-Host $full
         } else {
-            Write-Host ('[2/3] 写入后读回不一致: ' + $full) -ForegroundColor Red
+            Write-Host ('[2/3] 写入后读回不一致 / read-back mismatch after write: ' + $full) -ForegroundColor Red
             $failed += $full
         }
     } catch {
         # 单个键失败不该让整个脚本停下：浏览器可能用的正是别的键
         # One bad key must not abort the run: the browser may well use a different one
-        Write-Host ('[2/3] 注册失败: ' + $full + ' —— ' + $_.Exception.Message) -ForegroundColor Red
+        Write-Host ('[2/3] 注册失败 / registration failed: ' + $full + ' -- ' + $_.Exception.Message) -ForegroundColor Red
         $failed += $full
     }
 }
@@ -124,7 +124,7 @@ foreach ($sub in $regSubKeys) {
             if ($t.Length -gt 0) { Write-Host ('       ' + $t) }
         }
     } else {
-        Write-Host ('  [缺失] ' + $full + ' —— 读不到这个键') -ForegroundColor Red
+        Write-Host ('  [缺失 / missing] ' + $full + ' -- 读不到这个键 / key not readable') -ForegroundColor Red
     }
 }
 Write-Host ''
@@ -143,16 +143,17 @@ function Find-Ffmpeg {
 
 $ffmpeg = Find-Ffmpeg
 if ($ffmpeg) {
-    Write-Host '[3/3] 已找到 FFmpeg: ' -NoNewline -ForegroundColor Green
+    Write-Host '[3/3] 已找到 FFmpeg / FFmpeg found: ' -NoNewline -ForegroundColor Green
     Write-Host $ffmpeg
 } else {
-    Write-Host '[3/3] 未找到 FFmpeg。' -ForegroundColor Yellow
+    Write-Host '[3/3] 未找到 FFmpeg / FFmpeg not found.' -ForegroundColor Yellow
     Write-Host ''
-    Write-Host '两条路，任选一条：' -ForegroundColor Cyan
-    Write-Host '  [D] 下载一份（约 90MB，来自 GitHub）'
-    Write-Host '  [F] 先在本机找现成的（推荐 —— 国内下载经常超时）'
+    Write-Host '两条路，任选一条 / Two options, pick one:' -ForegroundColor Cyan
+    Write-Host '  [D] 下载一份（约 90MB，来自 GitHub） / download a copy (~90 MB from GitHub)'
+    Write-Host '  [F] 先在本机找现成的（推荐 —— 国内下载经常超时） / find an existing local copy (recommended -- GitHub downloads time out often)'
     Write-Host '      找到后会把 ffmpeg.exe 复制进 native-host\bin\，以后一直用它。'
-    $answer = Read-Host '选择 [D/F]，直接回车按 F 走'
+    Write-Host '      The chosen ffmpeg.exe is copied into native-host\bin\ and reused from then on.'
+    $answer = Read-Host '选择 [D/F]，直接回车按 F 走 / choose [D/F], Enter = F'
     if ($answer -match '^[Dd]') {
         try {
             & (Join-Path $root 'get-ffmpeg.ps1')
@@ -160,32 +161,34 @@ if ($ffmpeg) {
             # 下载超时/失败不当成致命错误：本机往往就有一份能用的
             # A failed or timed-out download is not fatal: there is often a usable copy locally
             Write-Host ''
-            Write-Host ('下载失败或超时：' + $_.Exception.Message) -ForegroundColor Red
-            Write-Host '换成本机查找 ...' -ForegroundColor Yellow
+            Write-Host ('下载失败或超时 / download failed or timed out: ' + $_.Exception.Message) -ForegroundColor Red
+            Write-Host '换成本机查找 ... / falling back to a local search ...' -ForegroundColor Yellow
             $finder = Join-Path $root 'find-ffmpeg.exe'
             if (Test-Path -LiteralPath $finder) { & $finder }
             else {
-                Write-Host ('没找到 ' + $finder + ' —— 请先运行 build-host.cmd 重新编译。') -ForegroundColor Red
-                Write-Host '也可以手动下载后，把 ffmpeg.exe 放到 native-host\bin\ 下。' -ForegroundColor Yellow
+                Write-Host ('没找到 / not found: ' + $finder + ' —— 请先运行 build-host.cmd 重新编译 / run build-host.cmd first') -ForegroundColor Red
+                Write-Host '也可以手动下载后，把 ffmpeg.exe 放到 native-host\bin\ 下。 / Or download it manually and put ffmpeg.exe under native-host\bin\.' -ForegroundColor Yellow
             }
         }
     } else {
         $finder = Join-Path $root 'find-ffmpeg.exe'
         if (Test-Path -LiteralPath $finder) { & $finder }
         else {
-            Write-Host ('没找到 ' + $finder + ' —— 请先运行 build-host.cmd 重新编译。') -ForegroundColor Red
-            Write-Host '也可以手动下载后，把 ffmpeg.exe 放到 native-host\bin\ 下。' -ForegroundColor Yellow
+            Write-Host ('没找到 / not found: ' + $finder + ' —— 请先运行 build-host.cmd 重新编译 / run build-host.cmd first') -ForegroundColor Red
+            Write-Host '也可以手动下载后，把 ffmpeg.exe 放到 native-host\bin\ 下。 / Or download it manually and put ffmpeg.exe under native-host\bin\.' -ForegroundColor Yellow
         }
     }
 }
 
 Write-Host ''
 if ($failed.Count -gt 0) {
-    Write-Host ('注意：有 ' + $failed.Count + ' 个键没能写入：') -ForegroundColor Yellow
+    Write-Host ('注意：有 ' + $failed.Count + ' 个键没能写入 / note: ' + $failed.Count + ' keys could not be written:') -ForegroundColor Yellow
     foreach ($f in $failed) { Write-Host ('  ' + $f) -ForegroundColor Yellow }
     Write-Host '若浏览器报「无法与宿主通信」，把上面的错误信息发回来即可。' -ForegroundColor Yellow
+    Write-Host 'If the browser says it cannot communicate with the host, send the errors above back.' -ForegroundColor Yellow
 } else {
-    Write-Host '安装完成。' -ForegroundColor Cyan
+    Write-Host '安装完成 / Installation complete.' -ForegroundColor Cyan
 }
-Write-Host ('扩展 ID: ' + $ExtId)
+Write-Host ('扩展 ID / Extension ID: ' + $ExtId)
 Write-Host '接下来：到 chrome://extensions 重新加载扩展（若还没加载过就先加载本目录的上一级文件夹），然后刷新 B 站页面。'
+Write-Host 'Next: reload the extension at chrome://extensions (if never loaded, load the folder one level above this one), then refresh the Bilibili page.'

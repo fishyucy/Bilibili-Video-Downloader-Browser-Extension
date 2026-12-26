@@ -36,17 +36,18 @@
 - **音频格式可选**：仅音频支持 `m4a`（原声直存，最快）、`mp3`（192kbps 转码）或 `wav`（16-bit PCM，兼容性最好，文件较大）。
   **本机装了 FFmpeg 就自动交给它**（快得多、不占页面内存）；没装则在浏览器里解码后转，
   **不需要安装任何东西、也不联网**
-- **自动合并**：搬运 MP4 盒子 + 改写 4 字节 track_ID，**不转码**，画质音质零损失
+- **自动合并**：搬运 MP4 盒子 + 改写 4 字节 track_ID，**不转码**，画质音质零损失；
+  每个片段同时装入视频与音频两轨（ffmpeg 同款布局），VLC 3.x 也能流畅播放、音画同步
 - **暂停 / 继续 / 取消**：三条下载通道都支持，取消不会触发重试
 - **多分P**：自动识别当前播放的分P，切P自动重新读取档位
 - **下载路径检测**：面板上一键查看原生宿主实际输出目录与浏览器最近一次下载位置；
   宿主能识别被移动到其他盘的 Windows「下载」文件夹
-- **更新提醒**：每次打开页面检查 GitHub 最新正式版；发现新版本时可下载当前浏览器版本、
-  去 Release 页面、跳过此版本（下个版本再提醒）或本次不更新
+- **更新提醒**：每次打开页面检查 GitHub 最新正式版；弹窗列出该版本 Release 的**全部资产**
+  （扩展、一键安装包、原生宿主完整包 / 精简包等），每项带易读名称、大小与一句说明，并提供
+  **直链**（经国内镜像 gh-proxy.org）/ **GitHub** / **官网** 三个按钮，可连续下载多项且不关窗；
+  也可选「已完成下载」（记为已下载，不再提醒该版本）、「这个版本先不更新」或「本次不更新」
 - **手动检查更新**：设置里可随时点「检查更新」；手动检查不受「本页只提示一次」限制，
   连之前「这个版本先不更新」跳过的版本也会照常提示，已是最新 / 网络失败 / 正在下载都有单独提示
-- **更新窗口直接给下载链接**：弹窗里除扩展本身（一键安装包 / 单独 zip）外，
-  还列出原生宿主的完整包与精简包，资产名按版本现算，不会串版本
 - **native-host 下载提示**：未安装宿主时，面板显示下载入口，按当前浏览器下载对应的宿主包；
   可关闭本次提示
 - **三条通道自动回退**：页面直连 → 后台 Service Worker → 分片下载，主地址失败自动换备用 CDN
@@ -176,7 +177,7 @@ tests/             Node 测试脚本（选流逻辑 / WBI 签名 / 重封装 / �
 
 **画质只有 480P？** 未登录。B 站对未登录账号最高只给 480P；登录后 1080P，大会员才有 4K / 8K / HDR。
 
-**检测不到 Hi-Res 无损音质？** 不是插件问题。**已实测确认：Hi-Res 属于 APP 端功能，网页接口不下发该音轨** —— 换参数、甚至照抄网页播放器自己发的那条请求，拿到的 `flac.audio` 都是 `null`（`flac.display` 才是 `true`）。网页端能拿到的最高音质是杜比全景声或 192K AAC。
+**检测不到 Hi-Res 无损音质？** B 站网页端是可以有 Hi-Res 的，只是**插件目前检测不到这条音轨**（换参数、甚至照抄网页播放器自己发的那条请求，拿到的 `flac.audio` 都是 `null`，`flac.display` 为 `true`）。这不代表视频没有无损音轨 —— 只是插件暂时下载不了这一档。插件能拿到的最高音质是杜比全景声或 192K AAC。
 
 **下载出来 0 字节？** CDN 防盗链。扩展会自动改用后台通道重试，并换备用 CDN 地址。
 
@@ -242,21 +243,22 @@ Unlike "sniff the highest quality" tools it does not guess: whatever the API han
   (192kbps), or `wav` (16-bit PCM, maximum compatibility, larger files).
   **A local FFmpeg is used automatically when present** (much faster, no page memory);
   otherwise it transcodes in the browser after decoding: **nothing to install, no network**
-- **Lossless merge** — moves MP4 boxes and rewrites a 4-byte track_ID; **no re-encoding**, nothing is lost
+- **Lossless merge** — moves MP4 boxes and rewrites a 4-byte track_ID; **no re-encoding**, nothing is lost;
+  each fragment carries both video and audio tracks (the layout ffmpeg emits), so VLC 3.x plays it smoothly and in sync
 - **Pause / resume / cancel** — supported across all three download channels, and cancelling never retries
 - **Multi-part support** — detects the part you are watching and refreshes the tier list when you switch
 - **Download-path detection** — one click shows the native host's actual output folder and the
   browser's most recent download location; the host follows a Windows "Downloads" folder even
   after it has been moved to another drive
-- **Update reminder** — checks the latest GitHub release on every page start; when a newer version
-  exists you can download the build for the current browser, open the release page, skip that
-  version (the next one will prompt again), or close the prompt for this page
+- **Update reminder** — checks the latest GitHub release on every page start. The dialog lists
+  **every asset** of that release (extension, one-click installer, full & slim native hosts, ...)
+  with a friendly name, size and one-line note, and gives each item **Direct** (via the mainland
+  mirror gh-proxy.org) / **GitHub** / **Website** buttons, so several items can download at once
+  without closing the dialog; also offers "Downloaded" (marks this version as downloaded and stops
+  prompting it), "Skip this version" and "Not this time"
 - **Manual update check** — a "Check for updates" button in Settings; it ignores both the
   once-per-page rule and a previously skipped version, and reports "already up to date",
   a network failure or "a download is running" separately
-- **Direct links inside the update dialog** — besides the extension itself (one-click installer /
-  plain zip), the dialog lists the full and slim native-host builds; asset names are derived from
-  the version, so they can never point at the wrong release
 - **Native-host download hint** — when no native host is detected, the panel shows a download
   entry for the matching browser package; the hint can be closed for the current page
 - **Three fallback channels** — direct page fetch → background Service Worker → split downloads, with automatic backup-CDN retries
@@ -389,7 +391,7 @@ tests/             Node test scripts (tier logic / WBI / remux / update / i18n)
 
 **Only 480P?** You are not logged in. Bilibili caps anonymous accounts at 480P; logged in you get 1080P, and 4K / 8K / HDR require a premium membership.
 
-**No Hi-Res lossless audio?** Not an extension bug. **Measured: Hi-Res is an app-only feature — the web API never serves that track.** Changing parameters, or even replaying the web player's own request verbatim, still returns `flac.audio = null` (while `flac.display` is `true`). The best the web gives you is Dolby Atmos or 192K AAC.
+**No Hi-Res lossless audio?** Bilibili's web player can offer Hi-Res, but **the extension currently cannot detect that track** (changing parameters, or even replaying the web player's own request verbatim, still returns `flac.audio = null`, while `flac.display` is `true`). This does not mean the video has no lossless track -- the extension just cannot download that tier for now. The best the extension can get is Dolby Atmos or 192K AAC.
 
 **Zero bytes downloaded?** CDN hotlink protection. The extension automatically retries through the background channel and switches to a backup CDN.
 

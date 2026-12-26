@@ -1418,13 +1418,12 @@
             // 以后改文案不会悄悄影响这里的逻辑。
             // The branch reads the response structure itself (flac.display / flac.audio) rather than
             // matching message text, so future wording changes can never silently break it.
-            const isVip = !!(navCache.account && navCache.account.vipStatus);
-            const hiresAvailable = hasFlacAudio(dash);
-            const hiresBlocked = !hiresAvailable && !!(dash.flac && dash.flac.display);
-            if (hiresBlocked) {
-                notify(t(isVip ? 'hiresBlockedVip' : 'hiresBlockedAccount'));
-            } else if (!hiresAvailable) {
-                notify(t('hiresMissing'));
+            // 只要没拿到 Hi-Res，就统一说「网页端不支持（App 端独占）」——
+            // 不再说「这个视频没有」或「账号没权限」：README 已实测确认网页接口从不下发该音轨。
+            // Whenever Hi-Res is missing, say plainly that the web client cannot get it (app-only),
+            // not "this video has none" / "your account lacks it": the web API never serves it.
+            if (!hasFlacAudio(dash)) {
+                notify(t('hiresUnsupported'));
             }
         } catch (err) {
             console.error('[bili-dl] 刷新清晰度列表失败：', err);
@@ -2165,9 +2164,9 @@
         updatePrompted = true;
         showUpdatePrompt(latest, res.html_url, res.assets);
     }
-    function openUpdateUrl(url, download, cb) {
+    function openUpdateUrl(url, download, cb, mirror) {
         try {
-            chrome.runtime.sendMessage({ type: 'open-url', url: url, download: !!download }, (resp) => {
+            chrome.runtime.sendMessage({ type: 'open-url', url: url, download: !!download, mirror: !!mirror }, (resp) => {
                 void (chrome.runtime && chrome.runtime.lastError);
                 cb(!!(resp && resp.ok), (resp && resp.error) || '');
             });
@@ -2175,7 +2174,7 @@
             cb(false, e && e.message ? e.message : String(e));
         }
     }
-    function requestUpdateAction(url, download) {
+    function requestUpdateAction(url, download, mirror) {
         if (!url) {
             notify(t('updateNoUrl'));
             return;
@@ -2188,7 +2187,7 @@
             if (download) {
                 notify(t('updateDownloadStarted'));
             }
-        });
+        }, mirror);
     }
     function hideHostHint() {
         const hint = document.getElementById('bili-dl-host-hint');
@@ -2243,6 +2242,17 @@
             'font-weight:600;color:#fff;cursor:pointer;background:' + background;
         return b;
     }
+    // 资产角色 → 当前语言下的易懂名称 / 一句说明（词条 updateRole<Role> / updateRole<Role>Note）
+    // Asset role -> localised friendly label / one-line description
+    // (keys: updateRole<Role> and updateRole<Role>Note)
+    function updateRoleLabel(role, fallback) {
+        if (!role) return fallback || '';
+        return t('updateRole' + role.charAt(0).toUpperCase() + role.slice(1));
+    }
+    function updateRoleNote(role) {
+        if (!role) return '';
+        return t('updateRole' + role.charAt(0).toUpperCase() + role.slice(1) + 'Note');
+    }
     function showUpdatePrompt(latest, htmlUrl, assets) {
         if (document.getElementById('bili-dl-update')) return;
         const U = window.BiliUpdate;
@@ -2263,10 +2273,10 @@
         box.setAttribute('role', 'dialog');
         box.setAttribute('aria-modal', 'true');
         box.style.cssText = [
-            'width:390px', 'max-width:calc(100vw - 32px)',
+            'width:430px', 'max-width:calc(100vw - 24px)',
             'background:#1c1c1e', 'color:#f0f0f0',
             'border:1px solid rgba(102,204,255,.45)', 'border-radius:10px',
-            'padding:16px 18px', 'box-shadow:0 16px 48px rgba(0,0,0,.6)'
+            'padding:16px 18px', 'box-shadow:0 16px 48px rgba(0,0,0,.6)', 'max-height:88vh', 'overflow-y:auto'
         ].join(';');
 
         const head = document.createElement('div');
@@ -2290,61 +2300,137 @@
             directText: directUrl ? t('updateDirectText') : t('updateNoAssetText')
         });
 
-        // 直链区：一行放扩展自身的两个版本，一行放原生宿主的两档。
-        // 资产名都按版本现算，版本必然对得上；不存在的资产不渲染，避免死链接。
-        // Direct-link rows: one for the extension's two packages, one for the two host builds.
-        // Asset names are derived from the version, so they always match; missing ones are skipped.
-        function buildLinkRow(id, leadKey, entries) {
-            const row = document.createElement('div');
-            row.id = id;
-            row.style.cssText = 'display:none;flex-wrap:wrap;gap:4px 10px;font-size:11px;' +
-                'margin-bottom:8px;align-items:center';
-            const alive = entries.filter(x => x && x.url);
-            if (!alive.length) return { row: row, lead: null, links: [] };
-            row.style.display = 'flex';
-            const lead = document.createElement('span');
-            lead.textContent = t(leadKey);
-            lead.style.cssText = 'color:rgba(255,255,255,.5)';
-            row.appendChild(lead);
-            const links = alive.map((item) => {
-                const a = document.createElement('a');
-                a.href = '#';
-                a.textContent = t(item.key);
-                a.style.cssText = 'color:#66ccff;text-decoration:underline;cursor:pointer';
-                a.onclick = (ev) => { ev.preventDefault(); requestUpdateAction(item.url, true); };
-                row.appendChild(a);
-                return { el: a, key: item.key };
+        // ---- 下载列表：Release 里的所有资产，每项两个按钮（直链下载 / 原链接）----
+        // 名称与说明按资产角色本地化（update.js assetRole），原文件名作为副标题保留；
+        // 列表下方另有一块「各版本说明」逐条解释。点「下载」只发起下载、不关弹窗。
+        // Asset list: every asset in the Release, two buttons each (direct / original link).
+        // Labels & descriptions are localised per role (update.js assetRole); the raw file name
+        // stays as a secondary line. A separate "what are these" block explains each role.
+        const ROLE_ORDER = {
+            chromiumExt: 1, chromiumQuick: 2, firefoxExt: 3,
+            hostChromiumFull: 4, hostChromiumSlim: 5, hostFirefoxFull: 6, hostFirefoxSlim: 7,
+            chromiumLatest: 9
+        };
+        const assetList = (Array.isArray(assets) ? assets : []).filter(a => a && a.url);
+        const preferred = (U && U.assetName) ? U.assetName(latest, firefox) : '';
+        const roleOf = (name) => (U && U.assetRole) ? U.assetRole(name) : '';
+        const ordered = assetList.slice().sort((a, b) => {
+            const ap = a.name === preferred ? 0 : (ROLE_ORDER[roleOf(a.name)] || 50);
+            const bp = b.name === preferred ? 0 : (ROLE_ORDER[roleOf(b.name)] || 50);
+            return ap - bp;
+        });
+        const fmtSize = (bytes) => {
+            const n = Number(bytes) || 0;
+            if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+            if (n >= 1024) return Math.round(n / 1024) + ' KB';
+            return n + ' B';
+        };
+
+        const dlHead = document.createElement('div');
+        dlHead.style.cssText = 'font-size:11px;color:rgba(255,255,255,.5);margin-bottom:4px';
+        dlHead.textContent = t('updateAssetsLead', { count: ordered.length });
+
+        const dlList = document.createElement('div');
+        dlList.id = 'bili-dl-update-assets';
+        dlList.style.cssText = 'display:flex;flex-direction:column;gap:2px;max-height:300px;overflow:auto;' +
+            'margin-bottom:10px;padding-right:2px';
+
+        const mkRowBtn = (label, bg) => {
+            const b = document.createElement('button');
+            b.textContent = label;
+            b.style.cssText = 'flex:none;border:none;border-radius:4px;padding:2px 7px;font-size:10px;' +
+                'font-weight:600;color:#fff;cursor:pointer;background:' + bg;
+            return b;
+        };
+
+        const assetRows = [];
+        ordered.forEach((a) => {
+            const role = roleOf(a.name);
+            const isPref = a.name === preferred;
+            // 竖排：名称独占一整行（可换行、不截断）→ 原文件名小字 → 三个按钮，避免横向被挤成省略号
+            // Vertical layout: full-width name (wraps, never ellipsised) -> raw file name -> actions
+            const rowEl = document.createElement('div');
+            rowEl.style.cssText = 'display:flex;flex-direction:column;gap:2px;padding:2px 0 7px;' +
+                'border-bottom:1px solid rgba(255,255,255,.07)';
+            const line1 = document.createElement('div');
+            line1.style.cssText = 'display:flex;align-items:baseline;gap:8px';
+            const labelEl = document.createElement('div');
+            labelEl.textContent = updateRoleLabel(role, a.name);
+            labelEl.style.cssText = 'flex:1;min-width:0;font-size:11.5px;line-height:1.4;white-space:normal;word-break:break-word;' +
+                (isPref ? 'color:#fff;font-weight:700' : 'color:rgba(255,255,255,.88)');
+            const sizeEl = document.createElement('span');
+            sizeEl.textContent = a.size ? fmtSize(a.size) : '';
+            sizeEl.style.cssText = 'flex:none;font-size:9.5px;color:rgba(255,255,255,.42)';
+            line1.appendChild(labelEl);
+            line1.appendChild(sizeEl);
+            const techEl = document.createElement('div');
+            techEl.textContent = a.name;
+            techEl.title = a.name;
+            techEl.style.cssText = 'font-size:9px;line-height:1.3;color:rgba(255,255,255,.36);white-space:normal;word-break:break-all';
+            // 三个选项：直链（扩展直接下载，走国内镜像）/ GitHub 下载（新标签打开资产下载地址）/ 官网（Release 页）
+            // Three options per asset: direct (extension download via mirror), GitHub download (open
+            // the asset URL in a new tab), website (Release page).
+            const acts = document.createElement('div');
+            acts.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;margin-top:4px';
+            const dlBtn = mkRowBtn(t('updateAssetDownload'), '#0078d4');
+            dlBtn.title = t('updateAssetDownloadTip');
+            dlBtn.onclick = () => requestUpdateAction(a.url, true, true);   // 直链走国内镜像 / direct via mirror
+            const ghBtn = mkRowBtn(t('updateAssetGithub'), 'rgba(102,204,255,.22)');
+            ghBtn.title = a.url;
+            ghBtn.onclick = () => requestUpdateAction(a.url, false);
+            const srcBtn = mkRowBtn(t('updateAssetSource'), 'rgba(255,255,255,.12)');
+            srcBtn.title = htmlUrl || '';
+            srcBtn.onclick = () => requestUpdateAction(htmlUrl, false);
+            acts.appendChild(dlBtn);
+            acts.appendChild(ghBtn);
+            acts.appendChild(srcBtn);
+            rowEl.appendChild(line1);
+            rowEl.appendChild(techEl);
+            rowEl.appendChild(acts);
+            dlList.appendChild(rowEl);
+            assetRows.push({ labelEl: labelEl, techEl: techEl, dlBtn: dlBtn, ghBtn: ghBtn, srcBtn: srcBtn, role: role, name: a.name });
+        });
+
+        // ---- 各版本说明：单独一块，逐条解释每个角色是什么（只列当前 Release 出现的角色）----
+        // "What are these" block: one short line per role that actually appears in the list.
+        let helpWrap = null, helpSummary = null;
+        const helpItems = [];
+        if (ordered.length) {
+            helpWrap = document.createElement('details');
+            helpWrap.id = 'bili-dl-update-help';
+            helpWrap.style.cssText = 'font-size:11px;color:rgba(255,255,255,.72);margin-bottom:10px';
+            helpSummary = document.createElement('summary');
+            helpSummary.textContent = t('updateAssetsHelp');
+            helpSummary.style.cssText = 'cursor:pointer;color:#66ccff;user-select:none';
+            helpWrap.appendChild(helpSummary);
+            const helpBody = document.createElement('div');
+            helpBody.style.cssText = 'margin-top:6px;display:flex;flex-direction:column;gap:4px;' +
+                'padding:8px 10px;background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.12);border-radius:6px';
+            const seen = {};
+            ordered.forEach((a) => {
+                const role = roleOf(a.name);
+                if (!role || seen[role]) return;
+                seen[role] = 1;
+                const note = updateRoleNote(role);
+                if (!note) return;
+                const line = document.createElement('div');
+                line.style.cssText = 'line-height:1.45';
+                const lb = document.createElement('b');
+                lb.textContent = updateRoleLabel(role, a.name);
+                lb.style.cssText = 'color:rgba(255,255,255,.9);font-weight:600';
+                const ds = document.createElement('span');
+                ds.textContent = ' — ' + note;
+                line.appendChild(lb);
+                line.appendChild(ds);
+                helpBody.appendChild(line);
+                helpItems.push({ role: role, labelEl: lb, descEl: ds });
             });
-            return { row: row, lead: lead, links: links };
+            helpWrap.appendChild(helpBody);
         }
 
-        const hostFullUrl = (U && U.assetUrl) ? U.assetUrl(assets, U.hostAssetName(latest, firefox, true)) : '';
-        const hostSlimUrl = (U && U.assetUrl) ? U.assetUrl(assets, U.hostAssetName(latest, firefox, false)) : '';
-        // 一键安装包只有 Chromium 版有；Firefox 的 .xpi 本身就是双击安装。
-        // 没有这个包时整行隐藏 —— 否则「单独 zip」会和上面的主按钮重复一次。
-        // The one-click package exists for Chromium only (an .xpi already installs on double-click).
-        // Without it the row hides, or "plain zip" would simply duplicate the main button.
-        const extQuickUrl = (!firefox && U && U.quickInstallAssetName && U.assetUrl)
-            ? U.assetUrl(assets, U.quickInstallAssetName(latest))
-            : '';
-        const extRow = buildLinkRow('bili-dl-update-ext', 'updateExtLead', [
-            { url: extQuickUrl, key: 'updateExtQuick' },
-            { url: extQuickUrl ? directUrl : '', key: 'updateExtZip' }
-        ]);
-        const hostRow = buildLinkRow('bili-dl-update-hosts', 'updateHostLead', [
-            { url: hostFullUrl, key: 'updateHostFull' },
-            { url: hostSlimUrl, key: 'updateHostSlim' }
-        ]);
-
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end';
-        const direct = updateButton(t('updateDownloadBtn', { browser: browserLabel }), '#0078d4');
-        if (!directUrl) {
-            direct.disabled = true;
-            direct.style.opacity = '.45';
-            direct.style.cursor = 'not-allowed';
-        }
-        const site = updateButton(t('updateOfficialBtn'), 'rgba(255,255,255,.14)');
+        const footer = document.createElement('div');
+        footer.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end';
+        const done = updateButton(t('updateDoneBtn'), '#0078d4');
         const skip = updateButton(t('updateSkipBtn'), 'rgba(255,255,255,.12)');
         const later = updateButton(t('updateLaterBtn'), 'rgba(255,255,255,.06)');
 
@@ -2361,41 +2447,44 @@
             saveSkippedVersion(latest);
             notify(t('updateSkipped', { v: latest }));
         }
+        function markDownloaded() {
+            closeModal();
+            saveSkippedVersion(latest);
+            notify(t('updateDoneNoted', { v: latest }));
+        }
         close.onclick = dismiss;
         later.onclick = dismiss;
         skip.onclick = skipThisVersion;
-        direct.onclick = () => {
-            closeModal();
-            requestUpdateAction(directUrl, true);
-        };
-        site.onclick = () => {
-            closeModal();
-            requestUpdateAction(htmlUrl, false);
-        };
+        done.onclick = markDownloaded;
         overlay.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') dismiss();
         });
 
-        row.appendChild(direct);
-        row.appendChild(site);
-        row.appendChild(skip);
-        row.appendChild(later);
+        footer.appendChild(done);
+        footer.appendChild(skip);
+        footer.appendChild(later);
         box.appendChild(head);
         box.appendChild(body);
-        box.appendChild(extRow.row);
-        box.appendChild(hostRow.row);
-        box.appendChild(row);
+        if (ordered.length) {
+            box.appendChild(dlHead);
+            box.appendChild(dlList);
+            box.appendChild(helpWrap);
+        }
+        box.appendChild(footer);
         overlay.appendChild(box);
         updatePromptRefs = {
             overlay: overlay, title: title, body: body, close: close,
-            direct: direct, site: site, skip: skip, later: later,
-            extLead: extRow.lead, extLinks: extRow.links,
-            hostLead: hostRow.lead, hostLinks: hostRow.links,
-            latest: latest, browserLabel: browserLabel, directUrl: directUrl
+            done: done, skip: skip, later: later, dlHead: ordered.length ? dlHead : null,
+            assetRows: assetRows, hasAssets: ordered.length > 0,
+            helpWrap: helpWrap, helpSummary: helpSummary, helpItems: helpItems,
+            latest: latest, browserLabel: browserLabel
         };
 
         (document.body || document.documentElement).appendChild(overlay);
-        try { (direct.disabled ? site : direct).focus(); } catch (e) { /* ignore */ }
+        try {
+            const firstBtn = dlList.querySelector('button');
+            (firstBtn || later).focus();
+        } catch (e) { /* ignore */ }
     }
 
     // 弹窗打开期间切换语言/浏览器语言变化时，就地重写文案（不重建，焦点与按钮状态都不丢）。
@@ -2410,16 +2499,24 @@
             current: EXT_VERSION,
             latest: r.latest,
             browser: r.browserLabel,
-            directText: r.directUrl ? t('updateDirectText') : t('updateNoAssetText')
+            directText: r.hasAssets ? t('updateDirectText') : t('updateNoAssetText')
         });
-        r.direct.textContent = t('updateDownloadBtn', { browser: r.browserLabel });
-        r.site.textContent = t('updateOfficialBtn');
+        r.done.textContent = t('updateDoneBtn');
         r.skip.textContent = t('updateSkipBtn');
         r.later.textContent = t('updateLaterBtn');
-        if (r.hostLead) r.hostLead.textContent = t('updateHostLead');
-        if (r.extLead) r.extLead.textContent = t('updateExtLead');
-        (r.extLinks || []).forEach((x) => { x.el.textContent = t(x.key); });
-        (r.hostLinks || []).forEach((x) => { x.el.textContent = t(x.key); });
+        if (r.dlHead) r.dlHead.textContent = t('updateAssetsLead', { count: r.assetRows.length });
+        (r.assetRows || []).forEach((x) => {
+            x.labelEl.textContent = updateRoleLabel(x.role, x.name);
+            x.dlBtn.textContent = t('updateAssetDownload');
+            x.dlBtn.title = t('updateAssetDownloadTip');
+            x.ghBtn.textContent = t('updateAssetGithub');
+            x.srcBtn.textContent = t('updateAssetSource');
+        });
+        if (r.helpSummary) r.helpSummary.textContent = t('updateAssetsHelp');
+        (r.helpItems || []).forEach((x) => {
+            x.labelEl.textContent = updateRoleLabel(x.role, '');
+            x.descEl.textContent = ' — ' + updateRoleNote(x.role);
+        });
     }
 
     // ===================== UI 按钮组 =====================

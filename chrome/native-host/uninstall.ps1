@@ -27,7 +27,7 @@ foreach ($sub in $subKeys) {
     $full = 'HKCU\' + $sub
     $rk = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($sub)
     if ($null -eq $rk) {
-        Write-Host ('未安装: ' + $full) -ForegroundColor DarkGray
+        Write-Host ('未安装 / not installed: ' + $full) -ForegroundColor DarkGray
         continue
     }
     $rk.Close()
@@ -35,15 +35,15 @@ foreach ($sub in $subKeys) {
     # 第二个参数 $false = 键不存在时不抛错 / the second argument $false means "do not throw if absent"
     try {
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($sub, $false)
-        Write-Host ('已删除: ' + $full) -ForegroundColor Green
+        Write-Host ('已删除 / removed: ' + $full) -ForegroundColor Green
     } catch {
-        Write-Host ('删除失败: ' + $full + ' —— ' + $_.Exception.Message) -ForegroundColor Red
+        Write-Host ('删除失败 / delete failed: ' + $full + ' -- ' + $_.Exception.Message) -ForegroundColor Red
     }
 }
 
 $manifestPath = Join-Path $PSScriptRoot ($HostName + '.json')
 if (Test-Path -LiteralPath $manifestPath) {
     Remove-Item -LiteralPath $manifestPath -Force
-    Write-Host ('已删除: ' + $manifestPath) -ForegroundColor Green
+    Write-Host ('已删除 / removed: ' + $manifestPath) -ForegroundColor Green
 }
-Write-Host '卸载完成。' -ForegroundColor Cyan
+Write-Host '卸载完成 / Uninstall complete.' -ForegroundColor Cyan

@@ -218,7 +218,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     ok: true,
                     latest: data.tag_name || '',
                     html_url: data.html_url || '',
-                    assets: (data.assets || []).map(a => ({ name: a.name, url: a.browser_download_url }))
+                    assets: (data.assets || []).map(a => ({ name: a.name, url: a.browser_download_url, size: a.size }))
                 };
                 sendResponse(payload);
             } catch (e) {
@@ -239,7 +239,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         if (msg.download) {
             try {
-                chrome.downloads.download({ url: url, saveAs: false, conflictAction: 'uniquify' }, (downloadId) => {
+                // 直链镜像：国内直连 GitHub release 资产常超时；带 mirror 标记时走 gh-proxy 反代
+                // Direct mirror: release assets often time out from mainland China; when the caller
+                // asks for a mirror, route through gh-proxy.org
+                const target = msg.mirror ? (UPDATE_GH_MIRROR + url) : url;
+                chrome.downloads.download({ url: target, saveAs: false, conflictAction: 'uniquify' }, (downloadId) => {
                     const err = chrome.runtime.lastError;
                     if (err) {
                         sendResponse({ ok: false, error: err.message || String(err) });
@@ -472,6 +476,9 @@ async function runDownload(port, url, state) {
 // ---------------------------------------------------------------------------
 const NATIVE_HOST = 'com.bilidl.merger';
 const UPDATE_API = 'https://api.github.com/repos/fishyucy/Bilibili-Video-Downloader-Browser-Extension/releases/latest';
+// 直链镜像前缀（国内加速）：gh-proxy 反代 GitHub release 资产；下载请求带 mirror 标记时拼上它
+// Direct-link mirror prefix (mainland China): gh-proxy fronts GitHub release assets; used when a download asks for mirror
+const UPDATE_GH_MIRROR = 'https://gh-proxy.org/';
 
 function safePost(port, msg) {
     try { port.postMessage(msg); } catch (e) { /* 页面已关闭 */ }
